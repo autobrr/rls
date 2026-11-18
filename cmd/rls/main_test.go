@@ -310,6 +310,26 @@ func TestRunGroup(t *testing.T) {
 	}
 }
 
+// TestRunUnused checks the key that lists the words left over.
+func TestRunUnused(t *testing.T) {
+	tests := []struct {
+		name string
+		exp  string
+	}{
+		{"Movie.2020.1080p.Foo.BluRay.x264-Moe-GRP", `"unused":["Foo","Moe"]`},
+		{"Show.S01E02.1080p.WEB.h264-GRP", `"unused":[]`},
+	}
+	for _, tt := range tests {
+		var buf bytes.Buffer
+		if err := run(&buf, nil, []string{tt.name}); err != nil {
+			t.Fatalf("expected no error, got: %v", err)
+		}
+		if !strings.Contains(buf.String(), tt.exp) {
+			t.Errorf("%q: expected output to contain %s, got: %s", tt.name, tt.exp, buf.String())
+		}
+	}
+}
+
 // TestRunFlags checks the flags and the repack, and the two keys read from
 // them.
 func TestRunFlags(t *testing.T) {

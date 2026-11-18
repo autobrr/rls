@@ -93,6 +93,7 @@ type releaseOutput struct {
 	Repack      int       `json:"repack"`
 	IsProper    bool      `json:"is_proper"`
 	IsRepack    bool      `json:"is_repack"`
+	Unused      []string  `json:"unused"`
 }
 
 // numberingOutput is the JSON form of the numbering of a release, field by
@@ -213,6 +214,7 @@ func rlsToOutput(rel rls.Release) releaseOutput {
 		Repack:       rel.Repack,
 		IsProper:     rel.Flags.Has(rls.FlagProper),
 		IsRepack:     rel.Repack != 0,
+		Unused:       orEmpty(rel.Unused()),
 	}
 }
 

@@ -31,9 +31,7 @@ func exercise(r Release) {
 		_ = tag.TextReplace(".", " ", -1)
 		_ = tag.SingleEp()
 	}
-	for _, tag := range r.Unused() {
-		_ = tag.Text()
-	}
+	_ = r.Unused()
 	for _, tag := range r.Dates() {
 		_ = tag.Normalize()
 	}

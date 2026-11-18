@@ -350,15 +350,8 @@ func TestJoinClosingRun(t *testing.T) {
 // joins half an episode onto its tag and so makes tags of its own.
 func TestLeadingFlagsHalfEpisode(t *testing.T) {
 	const name = "French.Kiss.S01E06.5.x264.E-AC3.5.1-GRP-Obfuscated.cbr"
-	words := func(r Release) []string {
-		var v []string
-		for _, tag := range r.Unused() {
-			v = append(v, tag.Text())
-		}
-		return v
-	}
 	plain, flagged := ParseString(name), ParseString("[REPACK] "+name)
-	if a, b := words(plain), words(flagged); !slices.Equal(a, b) {
+	if a, b := plain.Unused(), flagged.Unused(); !slices.Equal(a, b) {
 		t.Errorf("expected unused %q with the flag as without it, got: %q", a, b)
 	}
 	if !slices.Equal(flagged.Other, append([]string{"REPACK"}, plain.Other...)) || flagged.Title != plain.Title || flagged.Group != plain.Group {
