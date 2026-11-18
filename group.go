@@ -55,6 +55,64 @@ const (
 	groupWord
 )
 
+// GroupOrigin is where the group of a release was read.
+type GroupOrigin uint8
+
+// The origins of a group.
+const (
+	// GroupNone is a release with no group, and the zero value.
+	GroupNone GroupOrigin = iota
+	// GroupSuffix is a group recognized after a hyphen, as in
+	// 'Show.S01E02.1080p.WEB.H264-GRP', or a known group at the end,
+	// as in 'Some.Game.v1.2.CODEX'.
+	// A closing bracket can follow the group ('Some.Title-GROUP (2019)
+	// [Windows]'). A hyphen alone does not determine the origin. See GroupWord.
+	GroupSuffix
+	// GroupBracket is a group in an opening or closing bracket, as in
+	// '[SubsPlease] Show - 04' or 'Show - 04 [1080p][Group].mkv'.
+	GroupBracket
+	// GroupSource is a source or streaming service read as the group
+	// after the last hyphen of a video ('Movie.1985.DVDRip.XviD-DAW-DVD').
+	GroupSource
+	// GroupWord is a group inferred from a leftover word. It can follow
+	// a hyphen before a bracket ('H 264-VARYG (Alt Title, Multi-Subs)')
+	// or end the name ('Movie.2019.1080p.WEB.h264-CODEX'). In the latter
+	// example, CODEX is a known game group on a movie.
+	GroupWord
+)
+
+// String returns the name of the origin in lower case ('suffix'), and the
+// empty string for GroupNone.
+func (o GroupOrigin) String() string {
+	return nameOf(o, "", "suffix", "bracket", "source", "word")
+}
+
+// public returns the origin as a Release gives it. tagged is whether the
+// group is a group tag. Three things are merged: a known group and a suffix
+// in front of brackets are a suffix like any other, and the bracket that
+// opens the name is not told from the one that closes it. One is split:
+// groupBeforeBrackets is a suffix when the builder made the word a group tag
+// (suffixBeforeBrackets), and a word when it was taken from the words left
+// over (bracketedGroup).
+func (o groupOrigin) public(tagged bool) GroupOrigin {
+	switch o {
+	case groupSuffix, groupKnown:
+		return GroupSuffix
+	case groupBeforeBrackets:
+		if tagged {
+			return GroupSuffix
+		}
+		return GroupWord
+	case groupSource:
+		return GroupSource
+	case groupLeading, groupTrailing:
+		return GroupBracket
+	case groupWord:
+		return GroupWord
+	}
+	return GroupNone
+}
+
 // groupTag returns the position of the group tag of tags, or -1. With more
 // than one it is the last.
 func groupTag(tags []Tag) int {
@@ -428,7 +486,8 @@ func lastTag(tags []Tag) int {
 // text. The site stays the site, but for a leading bracket of CJK script in
 // front of a scene name, see leadingAlt.
 func (b *TagBuilder) group(r *Release) {
-	switch i := groupTag(r.tags); {
+	i := groupTag(r.tags)
+	switch {
 	case i != -1:
 		if r.Group = r.tags[i].Group(); r.groupFrom == groupNone {
 			r.groupFrom = groupSuffix
@@ -445,7 +504,44 @@ func (b *TagBuilder) group(r *Release) {
 	case trailingSite(r):
 		r.Group, r.groupFrom = r.Site, groupTrailing
 	}
+	r.GroupOrigin = r.groupFrom.public(i != -1)
 	leadingAlt(r)
+}
+
+// groupLead returns the words left over that hyphens join to the front of the
+// group tag, joined as they are written: the 'Big-Moe' of 'x265-Big-Moe-
+// Fansub'. The group lexer reads what follows the last hyphen, so a group
+// with a hyphen in its name leaves its first part as a word ('D-Z0N3', 'Moe-
+// Fansub'), and so does a word that is no part of it ('x265-Main10p-CTR',
+// 'Movie-GRP-sample'). Which of the two it is the name does not say, so the
+// group stays what follows the last hyphen and the words are given beside it.
+// A word of the title is not left over, and a hyphen with a space beside it
+// joins nothing ('x264 - YIFY').
+func groupLead(r *Release) string {
+	g := groupTag(r.tags)
+	if g < 2 || strings.TrimLeft(r.tags[g].val(0), " \t_") != r.tags[g].val(0) {
+		return ""
+	}
+	i := g
+	for ; i >= 2 && r.tags[i-1].Is(TagTypeDelim) && r.tags[i-1].Delim() == "-"; i -= 2 {
+		if _, ok := slices.BinarySearch(r.unused, i-2); !ok {
+			break
+		}
+	}
+	switch {
+	case i == g:
+		return ""
+	case i == g-2:
+		return r.tags[i].Text()
+	}
+	var sb strings.Builder
+	for ; i < g; i += 2 {
+		sb.WriteString(r.tags[i].Text())
+		if i+2 < g {
+			sb.WriteByte('-')
+		}
+	}
+	return sb.String()
 }
 
 // leadingSite reports whether the site of the release is the bracket that

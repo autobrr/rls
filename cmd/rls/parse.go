@@ -75,22 +75,24 @@ type releaseOutput struct {
 	Edition      []string         `json:"edition"`
 	Language     []string         `json:"language"`
 
-	Size      string    `json:"size"`
-	Region    string    `json:"region"`
-	Container string    `json:"container"`
-	Genre     string    `json:"genre"`
-	ID        string    `json:"id"`
-	Group     string    `json:"group"`
-	Meta      []string  `json:"meta"`
-	Site      string    `json:"site"`
-	Sum       string    `json:"sum"`
-	Pass      string    `json:"pass"`
-	Req       bool      `json:"req"`
-	Ext       string    `json:"ext"`
-	Flags     rls.Flags `json:"flags"`
-	Repack    int       `json:"repack"`
-	IsProper  bool      `json:"is_proper"`
-	IsRepack  bool      `json:"is_repack"`
+	Size        string    `json:"size"`
+	Region      string    `json:"region"`
+	Container   string    `json:"container"`
+	Genre       string    `json:"genre"`
+	ID          string    `json:"id"`
+	Group       string    `json:"group"`
+	GroupOrigin string    `json:"group_origin"`
+	GroupLead   string    `json:"group_lead"`
+	Meta        []string  `json:"meta"`
+	Site        string    `json:"site"`
+	Sum         string    `json:"sum"`
+	Pass        string    `json:"pass"`
+	Req         bool      `json:"req"`
+	Ext         string    `json:"ext"`
+	Flags       rls.Flags `json:"flags"`
+	Repack      int       `json:"repack"`
+	IsProper    bool      `json:"is_proper"`
+	IsRepack    bool      `json:"is_repack"`
 }
 
 // numberingOutput is the JSON form of the numbering of a release, field by
@@ -199,6 +201,8 @@ func rlsToOutput(rel rls.Release) releaseOutput {
 		Genre:        rel.Genre,
 		ID:           rel.ID,
 		Group:        rel.Group,
+		GroupOrigin:  rel.GroupOrigin.String(),
+		GroupLead:    rel.GroupLead,
 		Meta:         orEmpty(rel.Meta),
 		Site:         rel.Site,
 		Sum:          rel.Sum,

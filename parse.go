@@ -2104,7 +2104,7 @@ func bracketDepth(delim string, depth int) int {
 }
 
 // unused sets the unused text on the release, and reads the group and the
-// checksum that may be among it.
+// checksum that may be among it, and the words in front of the group.
 func (b *TagBuilder) unused(r *Release, i int) {
 	// collect
 	for ; i < len(r.tags); i++ {
@@ -2132,6 +2132,8 @@ func (b *TagBuilder) unused(r *Release, i int) {
 			r.Sum, r.unused = s, slices.Delete(r.unused, k, k+1)
 		}
 	}
+	// the words in front of the group, of those that are still left over
+	r.GroupLead = groupLead(r)
 }
 
 // checksum reports whether s reads as the checksum of a file: eight hex
