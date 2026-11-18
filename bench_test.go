@@ -30,7 +30,7 @@ func BenchmarkCytec(b *testing.B) {
 // buildDefault builds the default parser, which is built when it first
 // parses, so that a benchmark does not count its making.
 func buildDefault() {
-	DefaultParser.(*TagParser).state()
+	DefaultParser.state()
 }
 
 // benchCorpus returns the release names from tests.yaml.
@@ -57,8 +57,8 @@ func BenchmarkParse(b *testing.B) {
 	}
 }
 
-// BenchmarkParseTags measures the lexing phase alone (src -> []Tag), the first
-// of the two phases in ParseRelease.
+// BenchmarkParseTags measures the lexing phase alone (src -> []nameTag), the
+// first of the two phases in ParseRelease.
 func BenchmarkParseTags(b *testing.B) {
 	buildDefault()
 	corpus := benchCorpus(b)
@@ -69,33 +69,33 @@ func BenchmarkParseTags(b *testing.B) {
 	n, i := len(src), 0
 	b.ReportAllocs()
 	for b.Loop() {
-		DefaultParser.Parse(src[i%n])
+		DefaultParser.parseTags(src[i%n])
 		i++
 	}
 }
 
-// BenchmarkBuild measures the build phase alone ([]Tag -> Release), the second
-// of the two phases in ParseRelease.
+// BenchmarkBuild measures the build phase alone ([]nameTag -> Release), the
+// second of the two phases in ParseRelease.
 //
 // Build reclassifies tags in place, so each iteration works on a copy of the
 // pre-lexed tags to keep runs independent. The copy is a shallow slice copy of
-// ~19 Tag values on the default corpus and is included in the measurement.
+// ~19 nameTag values on the default corpus and is included in the measurement.
 func BenchmarkBuild(b *testing.B) {
 	corpus := benchCorpus(b)
 	// the builder held by DefaultParser is the one initialized with tag info;
-	// the package level DefaultBuilder has no infos and would not be
+	// the package level defaultBuilder has no infos and would not be
 	// representative.
-	builder := DefaultParser.(*TagParser).state().builder
-	tags := make([][]Tag, len(corpus))
+	builder := DefaultParser.state().builder
+	tags := make([][]nameTag, len(corpus))
 	ends := make([]int, len(corpus))
 	var max int
 	for i, s := range corpus {
-		tags[i], ends[i] = DefaultParser.Parse([]byte(s))
+		tags[i], ends[i] = DefaultParser.parseTags([]byte(s))
 		if len(tags[i]) > max {
 			max = len(tags[i])
 		}
 	}
-	scratch := make([]Tag, max)
+	scratch := make([]nameTag, max)
 	n, i := len(tags), 0
 	b.ReportAllocs()
 	for b.Loop() {

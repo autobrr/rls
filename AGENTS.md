@@ -23,11 +23,11 @@ rls is a Go library that parses release names (scene, P2P, anime fansub, music, 
 ## Layout
 
 - The root package `rls` is the parser. `cmd/rls` is the CLI, a separate module with `replace github.com/autobrr/rls => ../..`, so vet and test it from its own directory.
-- The pipeline: lexers in `lex.go` turn the name into `Tag`s, `TagParser` in `parse.go` assigns them meaning, and `rls.go` collects them into `Release` fields.
+- The pipeline: lexers in `lex.go` turn the name into tags (`nameTag`), the `tagBuilder` in `parse.go` assigns them meaning, and `rls.go` collects them into `Release` fields. The tags, the lexers and the builder are unexported: a caller gets a `Release` and nothing below it. `exportedAPI` in `api_test.go` lists what is exported, and `TestExportedAPI` fails when the source and the list differ.
 - `prefilter.go`, `dfa.go`, `literal.go`, `finder.go` and `dispatch.go` are speed-ups that must give the same tags as the plain regexp path. Each has a soundness test (`prefilter_test.go`, `dfa_test.go`, `gates_test.go`, `TestFirstBytesSound`) and a fuzz target; a change there keeps them passing.
 - `taginfo/taginfo.csv` is the tag vocabulary (sources, codecs, HDR, editions and so on), embedded at build time. Within a type, rows match in file order and the first match wins (`WEB-DL` before `WEB`).
 - `event.go` and `event_vocab.go` read the competition, round and teams out of sports names.
-- `tagtype_string.go` is generated: `go generate` after changing `TagType`.
+- `tagtype_string.go` is generated: `go generate` after changing `tagType`.
 
 ## Tests
 

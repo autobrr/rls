@@ -212,7 +212,7 @@ func TestDynamicRangeCallerRows(t *testing.T) {
 		if r.DynamicRange != test.exp {
 			t.Errorf("%q: expected %v, got: %v", test.s, test.exp, r.DynamicRange)
 		}
-		if !slices.ContainsFunc(r.Tags(), func(tag Tag) bool { return tag.Is(TagTypeHDR) && tag.Text() == test.hdr }) {
+		if !slices.ContainsFunc(r.tags, func(tag nameTag) bool { return tag.Is(tagTypeHDR) && tag.Text() == test.hdr }) {
 			t.Errorf("%q: expected %q to stay a hdr tag, got: %e", test.s, test.hdr, r)
 		}
 	}
@@ -231,7 +231,7 @@ func TestDynamicRangeUnset(t *testing.T) {
 		taginfo.Must("HDR10", "High Dynamic Range (10-bit)", "", "", "movie", ""),
 		taginfo.Must("XDR", "Extended Dynamic Range", "", "", "game", "1"),
 	}
-	p := NewTagParser(infos, DefaultLexers()...).(*TagParser)
+	p := newParserWith(infos, defaultLexers()...)
 	tests := []struct {
 		s    string
 		exp  DynamicRange
@@ -249,8 +249,8 @@ func TestDynamicRangeUnset(t *testing.T) {
 			t.Errorf("%q: expected %v, got: %v", test.s, test.exp, r.DynamicRange)
 		}
 		var text []string
-		for _, tag := range r.Tags() {
-			if tag.Is(TagTypeText) && slices.Contains(test.text, tag.Text()) {
+		for _, tag := range r.tags {
+			if tag.Is(tagTypeText) && slices.Contains(test.text, tag.Text()) {
 				text = append(text, tag.Text())
 			}
 		}

@@ -18,21 +18,20 @@ import (
 type Numbering struct {
 	// Scheme is how the name numbers its episodes.
 	Scheme Scheme
-	// Seasons are the seasons the name writes, each once and in the order it
-	// writes them. The seasons inside a range are included, up to
-	// maxRangeFill of them ('S01-S03', 'S01-03', 'Seasons 1~7', '(Season 1 -
-	// 3)'), and the seasons of a list are those it writes ('S01+S02', 'Season
-	// 1+2+3', 'Seasons 1 & 2'). A written season 0 is a season ('S00E05'
-	// gives one season, 0), and a name that writes no season gives nil.
+	// Seasons lists each season once in the order it appears, including
+	// season zero ('S00E05'). A list such as 'S01+S03' gives 1 and 3.
+	// Ranges such as 'S01-S03' also include the seasons between the ends,
+	// up to 10,000 additional seasons across all ranges. A range that would
+	// exceed the remaining limit contributes only its ends. Seasons is nil
+	// when the name gives no season.
 	Seasons []int
-	// Episodes are the episodes the name writes, in the order it writes
-	// them, with a range as one Ep. A hyphen or a tilde inside a tag makes a
-	// range ('S01E02-04', '01 ~ 12'), and so does a bare hyphen or tilde
-	// between two tags of one season when the end is the higher number
-	// ('E02-E04', 'S00E02-S00E04', 'E29~E31'). Episodes written one after
-	// the other are one Ep each ('S01E05E06'). The same episode written
-	// twice is listed once ('Show.S11E11-GRP/Show.S11E11-GRP.mkv'), and a
-	// season with no episode gives none ('S01').
+	// Episodes lists the episodes in the order they appear, with one Ep
+	// for a range ('S01E02-04', '01 ~ 12'). A hyphen or tilde between two
+	// episode numbers in the same season also forms a range if the second
+	// number is higher ('E02-E04', 'S00E02-S00E04', 'E29~E31'). Adjacent
+	// numbers give separate episodes ('S01E05E06'). Repeating the same
+	// episode in a path lists it once ('Show.S11E11-GRP/Show.S11E11-GRP.mkv').
+	// A season alone gives no episodes ('S01').
 	//
 	// An Ep that is not an EpRegular is an extra. It is listed here with its
 	// Kind for a caller that wants it, and Episode, Absolute, Shape and All
@@ -387,15 +386,15 @@ func (n Numbering) Shape() Shape {
 // episode that has none. A season with no episode yields nothing ('S01'), and
 // neither does a second numbering or an extra.
 //
-// The ranges of a Numbering are filled with at most maxRangeFill episodes
-// between them, and a range that does not fit in what is left yields its two
+// All fills in at most 10,000 episodes across all ranges
+// combined. A range that exceeds the remaining limit yields its two
 // ends alone ('E1-E99999'), which keeps a name such as
 // 'E1-E99999.E1-E99999...' from growing into millions of episodes.
 //
 // All is safe on a value that no parse made, such as one decoded from a
 // stored form. An Ep whose Last is not above its First yields its First
 // alone, a number below 0 is yielded as it is, and no value yields more than
-// two pairs for each Ep and maxRangeFill pairs beside them.
+// two pairs for each Ep plus 10,000 pairs in total for range expansion.
 func (n Numbering) All() iter.Seq2[int, int] {
 	return func(yield func(int, int) bool) {
 		fill := uint64(maxRangeFill)
@@ -463,7 +462,7 @@ func (r Release) numbering() (n Numbering, numbered bool) {
 		switch tag.typ {
 		case tagTypeUnit:
 			series = series || tag.val(1) != unitNote
-		case TagTypeSeries:
+		case tagTypeSeries:
 			if series = true; tag.val(1) != "" && tag.wroteEpisode() {
 				with = append(with, atoi(tag.val(1)))
 			}
@@ -520,7 +519,7 @@ func (r Release) numbering() (n Numbering, numbered bool) {
 			}
 			continue
 		}
-		if tag.typ != TagTypeSeries {
+		if tag.typ != tagTypeSeries {
 			continue
 		}
 		bare := tag.val(1) == ""
@@ -552,7 +551,7 @@ func (r Release) numbering() (n Numbering, numbered bool) {
 			}
 		}
 		numbered = numbered || kind == regular && atoi(tag.val(2)) != 0
-		ranged := open == kind && i >= 2 && r.tags[i-2].typ == TagTypeSeries && r.tags[i-1].rangeDelim() &&
+		ranged := open == kind && i >= 2 && r.tags[i-2].typ == tagTypeSeries && r.tags[i-1].rangeDelim() &&
 			(bare || tag.val(1) == r.tags[i-2].val(1))
 		open = none
 		vals := tag.rest(2)

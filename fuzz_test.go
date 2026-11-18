@@ -20,7 +20,7 @@ func exercise(r Release) {
 		_, _ = season, episode
 	}
 	_, _ = r.Event()
-	for _, tag := range r.Tags() {
+	for _, tag := range r.tags {
 		_ = tag.Normalize()
 		_ = fmt.Sprintf("%o|%s|%v|%q|%e", tag, tag, tag, tag, tag)
 		_ = tag.Info()
@@ -32,7 +32,7 @@ func exercise(r Release) {
 		_ = tag.SingleEp()
 	}
 	_ = r.Unused()
-	for _, tag := range r.Dates() {
+	for _, tag := range r.dateTags() {
 		_ = tag.Normalize()
 	}
 	_ = MustNormalize(r.Title)
@@ -58,7 +58,7 @@ func exercise(r Release) {
 // join counts for.
 func checkTags(tb testing.TB, s string) {
 	tb.Helper()
-	tags, _ := ParseTagsString(s)
+	tags, _ := parseTagsString(s)
 	checkEdges(tb, s, tags)
 	if cap(tags) != len(tags) {
 		tb.Errorf("%q: expected room for the %d tags and no more, got: %d", s, len(tags), cap(tags))
@@ -161,7 +161,7 @@ func FuzzParseString(f *testing.F) {
 		if o := fmt.Sprintf("%o", r); o != s {
 			t.Errorf("round trip failed:\n in: %q\nout: %q", s, o)
 		}
-		checkEdges(t, s, r.Tags())
+		checkEdges(t, s, r.tags)
 		checkNumbering(t, s, r)
 		exercise(r)
 		// and with every tag inside the name, see buildWhole

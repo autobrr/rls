@@ -10,7 +10,7 @@ import (
 // tagStream writes tags as '<Type:text>' with the text as it is in the name,
 // and a '|' in front of the first tag that begins in the part of the name
 // read from its end.
-func tagStream(tags []Tag, end int) string {
+func tagStream(tags []nameTag, end int) string {
 	var sb strings.Builder
 	for i, tag := range tags {
 		if i == end {
@@ -133,7 +133,7 @@ func TestJoin(t *testing.T) {
 			"<Text:Movie><Delim: ><Date:2019><Delim: ><Audio:Opus><Delim: ><Channels:5.1><Delim: - >|<Group:GRP><Delim:.><Ext:mkv>",
 		},
 	} {
-		tags, end := ParseTagsString(test.s)
+		tags, end := parseTagsString(test.s)
 		if s := tagStream(tags, end); s != test.exp {
 			t.Errorf("%q expected:\n  %s\ngot:\n  %s", test.s, test.exp, s)
 		}
@@ -164,21 +164,21 @@ func edgeDelims(s string) (lead, trail int) {
 //   - A delimiter tag holds delimiters only, and the whole run of them at
 //     its place: no delimiter tag follows another, but one that follows an
 //     ellipsis.
-func checkEdges(tb testing.TB, name string, tags []Tag) {
+func checkEdges(tb testing.TB, name string, tags []nameTag) {
 	tb.Helper()
 	for i, tag := range tags {
 		text := tag.val(0)
 		switch {
 		case text == "":
-		case tag.Is(TagTypeDelim):
+		case tag.Is(tagTypeDelim):
 			if strings.TrimFunc(text, isAnyDelim) != "" {
 				tb.Errorf("%q: tag %d: expected a delimiter tag of delimiters only, got: %q", name, i, text)
 			}
-			if i != 0 && tags[i-1].Is(TagTypeDelim) && tags[i-1].val(0) != ellipsis {
+			if i != 0 && tags[i-1].Is(tagTypeDelim) && tags[i-1].val(0) != ellipsis {
 				tb.Errorf("%q: tag %d: expected one delimiter tag for a run of delimiters, got: %q after %q", name, i, text, tags[max(i-1, 0)].val(0))
 			}
-		case tag.Is(TagTypeWhitespace):
-		case tag.Is(TagTypeMeta):
+		case tag.Is(tagTypeWhitespace):
+		case tag.Is(tagTypeMeta):
 			if strings.TrimSpace(text) != text {
 				tb.Errorf("%q: tag %d: expected a meta tag with no space around its brackets, got: %q", name, i, text)
 			}
@@ -226,7 +226,7 @@ func boundNames(t *testing.T) []string {
 func TestTagEdges(t *testing.T) {
 	for _, name := range boundNames(t) {
 		checkTags(t, name)
-		checkEdges(t, name, ParseString(name).Tags())
+		checkEdges(t, name, ParseString(name).tags)
 	}
 }
 
@@ -257,9 +257,9 @@ func TestFormatKeepsDelims(t *testing.T) {
 	for _, name := range boundNames(t) {
 		r := ParseString(name)
 		var sb strings.Builder
-		for i, tag := range r.Tags() {
+		for i, tag := range r.tags {
 			s := fmt.Sprintf("%s", tag)
-			if o := fmt.Sprintf("%o", tag); tag.Is(TagTypeDelim) && s != o {
+			if o := fmt.Sprintf("%o", tag); tag.Is(tagTypeDelim) && s != o {
 				t.Errorf("%q: tag %d: expected the delimiter %q to print as written, got: %q", name, i, o, s)
 			}
 			sb.WriteString(s)
@@ -274,21 +274,21 @@ func TestFormatKeepsDelims(t *testing.T) {
 // like those of this package's, whether it reads the name from the start or
 // from the end, and that the tags such a lexer made stay as it made them.
 func TestJoinCallerLexer(t *testing.T) {
-	var made []Tag
-	keep := func(tag Tag) Tag {
+	var made []nameTag
+	keep := func(tag nameTag) nameTag {
 		made = append(made, tag)
 		return tag
 	}
 	// '.END' at the end of the name, with the dot in front of it
-	once := TagLexer{Once: true, Lex: func(src, buf []byte, start, end []Tag, i, n int) ([]Tag, []Tag, int, int, bool) {
+	once := tagLexer{Once: true, Lex: func(src, buf []byte, start, end []nameTag, i, n int) ([]nameTag, []nameTag, int, int, bool) {
 		if !strings.HasSuffix(string(src[i:n]), ".END") {
 			return start, end, i, n, false
 		}
-		return start, append(end, keep(NewTag(TagTypeOther, nil, src[n-4:n], src[n-3:n]))), i, n - 4, true
+		return start, append(end, keep(makeTag(tagTypeOther, nil, src[n-4:n], src[n-3:n]))), i, n - 4, true
 	}}
 	// 'KEY=' and a word, with the delimiters after it
-	typ := TagTypeID
-	lexer := TagLexer{Lex: func(src, buf []byte, start, end []Tag, i, n int) ([]Tag, []Tag, int, int, bool) {
+	typ := tagTypeID
+	lexer := tagLexer{Lex: func(src, buf []byte, start, end []nameTag, i, n int) ([]nameTag, []nameTag, int, int, bool) {
 		if !strings.HasPrefix(string(src[i:n]), "KEY=") {
 			return start, end, i, n, false
 		}
@@ -300,14 +300,14 @@ func TestJoinCallerLexer(t *testing.T) {
 		for k < n && isAnyDelim(rune(src[k])) {
 			k++
 		}
-		return append(start, keep(NewTag(typ, nil, src[i:k], src[i+4:j]))), end, k, n, true
+		return append(start, keep(makeTag(typ, nil, src[i:k], src[i+4:j]))), end, k, n, true
 	}}
-	p := NewParser(WithLexers(append([]Lexer{once, lexer}, DefaultLexers()...)...))
+	p := NewParser(withLexers(append([]nameLexer{once, lexer}, defaultLexers()...)...))
 	const name = "Show.KEY=abc.-.1080p.x264-GRP.END"
 	// a text tag is cut as any other tag is
-	for _, typ = range []TagType{TagTypeID, TagTypeText} {
+	for _, typ = range []tagType{tagTypeID, tagTypeText} {
 		made = made[:0]
-		tags, end := p.Parse([]byte(name))
+		tags, end := p.parseTags([]byte(name))
 		exp := "<Text:Show><Delim:.><" + typ.String() + ":KEY=abc><Delim:.-.><Resolution:1080p><Delim:.><Codec:x264>|<Delim:-><Group:GRP><Delim:.><Other:END>"
 		if s := tagStream(tags, end); s != exp {
 			t.Errorf("%q expected:\n  %s\ngot:\n  %s", name, exp, s)
@@ -334,7 +334,7 @@ func TestJoinClosingRun(t *testing.T) {
 		{"Some Title...", "<Text:Some><Delim: ><Text:Title>|<Delim:...>", "Some Title..."},
 		{"Title....2019.1080p", "<Text:Title><Delim:...><Delim:.><Date:2019><Delim:.><Resolution:1080p>", "Title..."},
 	} {
-		tags, end := ParseTagsString(test.s)
+		tags, end := parseTagsString(test.s)
 		if s := tagStream(tags, end); s != test.exp {
 			t.Errorf("%q expected:\n  %s\ngot:\n  %s", test.s, test.exp, s)
 		}

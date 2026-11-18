@@ -43,7 +43,7 @@ type finder struct {
 	// is first a candidate.
 	spelled []atomic.Pointer[rowSpellings]
 	// typ is the tag type the rows are of, or noType.
-	typ TagType
+	typ tagType
 	// fixed is whether the normalized value of a tag of typ with a row is
 	// the same whatever its captured value, and norm the row that value is
 	// found as, which is the second lookup of a tag. norm is filled in as the
@@ -61,7 +61,7 @@ type rowSpellings struct {
 }
 
 // noType is the type of a finder whose rows are of no one tag type.
-const noType TagType = -1
+const noType tagType = -1
 
 // noInfo stands in finder.norm for a normalized value that no row matches.
 var noInfo = new(taginfo.Taginfo)
@@ -73,7 +73,7 @@ var noSpellings bool
 
 // newFinder returns the finder for the rows of a tag type. typ is noType when
 // the rows are of no one type.
-func newFinder(typ TagType, infos ...*taginfo.Taginfo) *finder {
+func newFinder(typ tagType, infos ...*taginfo.Taginfo) *finder {
 	f := &finder{
 		infos:   infos,
 		exact:   make(map[string][]int32),
@@ -115,12 +115,12 @@ func findFunc(infos ...*taginfo.Taginfo) taginfo.FindFunc {
 // normByRow reports whether the normalized value of a tag of typ is the tag
 // of the row its captured value is found as, or what the type makes of that,
 // and so the same for every tag with that row.
-func normByRow(typ TagType) bool {
+func normByRow(typ tagType) bool {
 	switch typ {
-	case TagTypePlatform, TagTypeArch, TagTypeSource, TagTypeResolution, TagTypeCollection,
-		TagTypeCodec, TagTypeHDR, TagTypeBitDepth, TagTypeAudio, TagTypeChannels, TagTypeOther,
-		TagTypeCut, TagTypeEdition, TagTypeLanguage, TagTypeSize, TagTypeRegion, TagTypeContainer,
-		TagTypeGenre:
+	case tagTypePlatform, tagTypeArch, tagTypeSource, tagTypeResolution, tagTypeCollection,
+		tagTypeCodec, tagTypeHDR, tagTypeBitDepth, tagTypeAudio, tagTypeChannels, tagTypeOther,
+		tagTypeCut, tagTypeEdition, tagTypeLanguage, tagTypeSize, tagTypeRegion, tagTypeContainer,
+		tagTypeGenre:
 		return true
 	}
 	return false
@@ -218,14 +218,14 @@ func (f *finder) find(s string) *taginfo.Taginfo {
 
 // resolve sets the rows of tag, whose find func is that of f: the row its
 // captured value is found as, and the row its normalized value is found as.
-// It gives what the two lookups of Tag.resolve give.
+// It gives what the two lookups of nameTag.resolve give.
 //
 // The second lookup is made once for a row. The normalized value of a tag
 // with a row is what the type makes of the tag of that row, whatever the
 // captured value was, unless the row has a placeholder ('MULTi$1'), which is
 // filled from the captured value. So the row it is found as is kept with the
 // row, for a tag of the type the finder is for.
-func (f *finder) resolve(tag *Tag) {
+func (f *finder) resolve(tag *nameTag) {
 	i := f.index(tag.val(1))
 	if i == -1 {
 		tag.ninfo, tag.info = nil, f.find(tag.Normalize())

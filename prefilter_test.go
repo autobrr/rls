@@ -188,8 +188,8 @@ func TestPrefilterSameParse(t *testing.T) {
 		}
 	}
 	for _, name := range names {
-		a, an := fast.Parse([]byte(name))
-		b, bn := slow.Parse([]byte(name))
+		a, an := fast.parseTags([]byte(name))
+		b, bn := slow.parseTags([]byte(name))
 		if s, exp := tagList(a), tagList(b); s != exp || an != bn {
 			t.Fatalf("%q: expected the tags without prefilters\n%s (%d)\ngot:\n%s (%d)", name, exp, bn, s, an)
 		}
@@ -530,8 +530,8 @@ func TestNamedCaptureLead(t *testing.T) {
 		{`^é?(?P<e>\d\d)`, "12"},
 		{`^^*(?P<e>\d\d)`, "12"},
 	} {
-		tags, _ := NewTagParser(nil, NewSeriesLexer(test.re)).Parse([]byte(test.s))
-		if len(tags) != 1 || !tags[0].Is(TagTypeSeries) {
+		tags, _ := newParserWith(nil, newSeriesLexer(test.re)).parseTags([]byte(test.s))
+		if len(tags) != 1 || !tags[0].Is(tagTypeSeries) {
 			t.Errorf("%q: expected a series tag for %q, got: %q", test.re, test.s, tags)
 		}
 	}
@@ -561,7 +561,7 @@ func TestNamedCaptureUnanchored(t *testing.T) {
 		{`^(?P<a>zz)`, `q(?P<b>r)`},
 		{`(?P<v>b)`, `^(?P<w>a)`},
 	} {
-		lex := NamedCaptureLexer(strs...)
+		lex := namedCaptureLexer(strs...)
 		for _, s := range []string{"acab", "ab", "cab", "yyx12", "X9", "zzq", "aqr", "bbb", "acr"} {
 			src := []byte(s)
 			for i := range src {

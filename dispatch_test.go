@@ -14,7 +14,7 @@ import (
 
 // ungated returns a parser that tries every lexer at every position, for a
 // test to compare with one that has the gates.
-func ungated(opts ...ParserOption) *TagParser {
+func ungated(opts ...ParserOption) *Parser {
 	noGates = true
 	defer func() { noGates = false }()
 	return NewParser(opts...)
@@ -205,27 +205,27 @@ func TestDispatchGates(t *testing.T) {
 // TestDispatchManyLexers checks that the lexers past those a dispatch can
 // tell apart are called.
 func TestDispatchManyLexers(t *testing.T) {
-	lexers := func() []Lexer {
-		v := DefaultLexers()
+	lexers := func() []nameLexer {
+		v := defaultLexers()
 		for len(v) < maxDispatch+8 {
-			v = append(v, NewIDLexer())
+			v = append(v, newIDLexer())
 		}
 		// reads 'zzq', which nothing in front of it does
-		return append(v, TagLexer{Lex: func(src, buf []byte, start, end []Tag, i, n int) ([]Tag, []Tag, int, int, bool) {
+		return append(v, tagLexer{Lex: func(src, buf []byte, start, end []nameTag, i, n int) ([]nameTag, []nameTag, int, int, bool) {
 			if j := i + 3; j <= n && string(src[i:j]) == "zzq" {
-				return append(start, NewTag(TagTypeOther, nil, src[i:j], []byte("ZZQ"))), end, j, n, true
+				return append(start, makeTag(tagTypeOther, nil, src[i:j], []byte("ZZQ"))), end, j, n, true
 			}
 			return start, end, i, n, false
-		}}, NewEpisodeLexer())
+		}}, newEpisodeLexer())
 	}
-	fast, slow := NewParser(WithLexers(lexers()...)), ungated(WithLexers(lexers()...))
+	fast, slow := NewParser(withLexers(lexers()...)), ungated(withLexers(lexers()...))
 	if len(fast.multi) <= maxDispatch {
 		t.Fatalf("expected more than %d lexers, got: %d", maxDispatch, len(fast.multi))
 	}
 	for _, name := range append(benchCorpus(t)[:100], "Title.zzq.1080p-GRP", "zzq", "Title - 05 zzq [1080p]") {
 		sameTags(t, fast, slow, name)
 	}
-	if tags, _ := fast.Parse([]byte("Title.zzq.1080p-GRP")); !slices.ContainsFunc(tags, func(tag Tag) bool { return tag.Other() == "ZZQ" }) {
+	if tags, _ := fast.parseTags([]byte("Title.zzq.1080p-GRP")); !slices.ContainsFunc(tags, func(tag nameTag) bool { return tag.Other() == "ZZQ" }) {
 		t.Errorf("expected the tag of the last lexer, got: %s", tagList(tags))
 	}
 }
@@ -237,15 +237,15 @@ func TestDispatchManyLexers(t *testing.T) {
 func TestDispatchCallerLexers(t *testing.T) {
 	// a lexer that reads 'zzq' and words that begin with '!', which no gate
 	// of this package lets through
-	own := func(src, buf []byte, start, end []Tag, i, n int) ([]Tag, []Tag, int, int, bool) {
+	own := func(src, buf []byte, start, end []nameTag, i, n int) ([]nameTag, []nameTag, int, int, bool) {
 		if j := i + 3; j <= n && (string(src[i:j]) == "zzq" || src[i] == '!') {
-			return append(start, NewTag(TagTypeOther, nil, src[i:j], []byte("ZZQ"))), end, j, n, true
+			return append(start, makeTag(tagTypeOther, nil, src[i:j], []byte("ZZQ"))), end, j, n, true
 		}
 		return start, end, i, n, false
 	}
-	wrapped := NewRegexpLexer(TagTypeContainer, true)
+	wrapped := newRegexpLexer(tagTypeContainer, true)
 	inner := wrapped.Lex
-	wrapped.Lex = func(src, buf []byte, start, end []Tag, i, n int) ([]Tag, []Tag, int, int, bool) {
+	wrapped.Lex = func(src, buf []byte, start, end []nameTag, i, n int) ([]nameTag, []nameTag, int, int, bool) {
 		if s, e, j, k, ok := own(src, buf, start, end, i, n); ok {
 			return s, e, j, k, ok
 		}
@@ -253,19 +253,19 @@ func TestDispatchCallerLexers(t *testing.T) {
 	}
 	tests := []struct {
 		name   string
-		lexers func() []Lexer
+		lexers func() []nameLexer
 		gates  int
 	}{
-		{"a lex func of its own", func() []Lexer { return []Lexer{TagLexer{Lex: own}} }, 0},
-		{"a wrapped lex func", func() []Lexer { return []Lexer{wrapped} }, 0},
-		{"a lex func handed on", func() []Lexer {
-			return []Lexer{handedOn{NewRegexpLexer(TagTypeContainer, true)}, TagLexer{Lex: own}}
+		{"a lex func of its own", func() []nameLexer { return []nameLexer{tagLexer{Lex: own}} }, 0},
+		{"a wrapped lex func", func() []nameLexer { return []nameLexer{wrapped} }, 0},
+		{"a lex func handed on", func() []nameLexer {
+			return []nameLexer{handedOn{newRegexpLexer(tagTypeContainer, true)}, tagLexer{Lex: own}}
 		}, 1},
 	}
 	for _, test := range tests {
 		front := len(test.lexers())
-		fast := NewParser(WithLexers(append(test.lexers(), DefaultLexers()...)...))
-		slow := ungated(WithLexers(append(test.lexers(), DefaultLexers()...)...))
+		fast := NewParser(withLexers(append(test.lexers(), defaultLexers()...)...))
+		slow := ungated(withLexers(append(test.lexers(), defaultLexers()...)...))
 		// the lexers in front are called everywhere unless they are of this
 		// package
 		var always int
@@ -279,8 +279,8 @@ func TestDispatchCallerLexers(t *testing.T) {
 		}
 		for _, name := range []string{"Title.zzq.1080p-GRP", "zzq", "Title !ab mkv", "!zq.Title.2020.mkv.x264", "Title.S01E02.zzq!.mkv-GRP"} {
 			sameTags(t, fast, slow, name)
-			tags, _ := fast.Parse([]byte(name))
-			if !slices.ContainsFunc(tags, func(tag Tag) bool { return tag.Is(TagTypeOther) && tag.Other() == "ZZQ" }) {
+			tags, _ := fast.parseTags([]byte(name))
+			if !slices.ContainsFunc(tags, func(tag nameTag) bool { return tag.Is(tagTypeOther) && tag.Other() == "ZZQ" }) {
 				t.Errorf("%s: %q: expected the tag of the caller's lexer, got: %s", test.name, name, tagList(tags))
 			}
 		}
@@ -289,10 +289,10 @@ func TestDispatchCallerLexers(t *testing.T) {
 
 // handedOn is a lexer of a caller's that gives the lex func of another.
 type handedOn struct {
-	lexer Lexer
+	lexer nameLexer
 }
 
-func (l handedOn) Initialize(infos map[string][]*taginfo.Taginfo, delim *regexp.Regexp, short map[string]bool) (LexFunc, bool, bool) {
+func (l handedOn) Initialize(infos map[string][]*taginfo.Taginfo, delim *regexp.Regexp, short map[string]bool) (lexFunc, bool, bool) {
 	return l.lexer.Initialize(infos, delim, short)
 }
 
@@ -301,12 +301,12 @@ func (l handedOn) Initialize(infos map[string][]*taginfo.Taginfo, delim *regexp.
 func TestGateOffersCleared(t *testing.T) {
 	var delim *regexp.Regexp
 	var offered bool
-	NewParser(WithLexers(append(DefaultLexers(), TagLexer{
+	NewParser(withLexers(append(defaultLexers(), tagLexer{
 		Init: func(_ map[string][]*taginfo.Taginfo, re *regexp.Regexp, _ map[string]bool) {
 			delim = re
 			_, offered = gateOffers.Load(re)
 		},
-		Lex: func(src, buf []byte, start, end []Tag, i, n int) ([]Tag, []Tag, int, int, bool) {
+		Lex: func(src, buf []byte, start, end []nameTag, i, n int) ([]nameTag, []nameTag, int, int, bool) {
 			return start, end, i, n, false
 		},
 	})...))

@@ -158,7 +158,7 @@ func TestPrefixDFARefused(t *testing.T) {
 		}
 	}
 	// regexps without an automaton are matched as before
-	lex := NamedCaptureLexer(`^(?P<a>q.x)\b|(?P<b>zz)`, `(?m)^(?P<c>yy)`)
+	lex := namedCaptureLexer(`^(?P<a>q.x)\b|(?P<b>zz)`, `(?m)^(?P<c>yy)`)
 	for in, exp := range map[string]bool{"qax": true, "zz": true, "yy": true, "qa": false, "ab": false} {
 		if _, _, _, _, ok := lex([]byte(in), []byte(in), 0, len(in)); ok != exp {
 			t.Errorf("%q: expected %t, got: %t", in, exp, ok)

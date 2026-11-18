@@ -59,12 +59,11 @@ type Event struct {
 // then returns true for any name of any type, with an empty Competition when
 // it knows none, and with whatever round, session and part the name gives.
 //
-// Two things a parse knows are not in the exported fields: that hint, and
-// whether the name writes an episode or the range of a batch. A Release with
-// no tags, made by hand or decoded from a stored form, is read without the
-// hint and by its Numbering alone, where every range with no season counts as
-// a batch: 'UFC 300 - E01-E03 [1080p]' is a show when parsed, and an event
-// once its tags are gone.
+// A release built by hand or decoded into a new value lacks the original
+// hint and the distinction between an episode range and a batch. Event
+// then treats every range without a season as a batch. For example,
+// 'UFC 300 - E01-E03 [1080p]' is a show when parsed and an event after
+// a JSON round trip.
 func (r Release) Event() (Event, bool) {
 	season, _ := r.Numbering.Season()
 	episode, _ := r.Numbering.Episode()

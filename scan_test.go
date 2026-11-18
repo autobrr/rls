@@ -39,10 +39,10 @@ func TestScanner_releaselist(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	scan(t, bufio.NewScanner(f) /*, WithWorkers(1)*/)
+	scan(t, bufio.NewScanner(f) /*, withWorkers(1)*/)
 }
 
-func scan(t *testing.T, scanner Scanner, opts ...ReleaseScannerOption) {
+func scan(t *testing.T, scanner lineScanner, opts ...releaseScannerOption) {
 	start, prev, i := time.Now(), time.Now(), 0
 	progress := func(typ string) {
 		n := time.Now()
@@ -62,7 +62,7 @@ func scan(t *testing.T, scanner Scanner, opts ...ReleaseScannerOption) {
 		count: make(map[string]uint64),
 		items: make(map[string][]string),
 	}
-	m, s := make(map[string]uint64), NewScanner(opts...)
+	m, s := make(map[string]uint64), newScanner(opts...)
 loop:
 	for ch := s.Scan(ctx, scanner); ; i++ {
 		if i != 0 && i%10000 == 0 {
@@ -142,9 +142,7 @@ func (s *baseScanner) Err() error {
 
 // panicParser panics on any line containing "BOOM", and parses normally
 // otherwise.
-type panicParser struct{ parser Parser }
-
-func (p panicParser) Parse(src []byte) ([]Tag, int) { return p.parser.Parse(src) }
+type panicParser struct{ parser releaseParser }
 
 func (p panicParser) ParseRelease(src []byte) Release {
 	if bytes.Contains(src, []byte("BOOM")) {
@@ -155,7 +153,7 @@ func (p panicParser) ParseRelease(src []byte) Release {
 
 // collect drains ch, returning the scanned lines, or fails when the scanner has
 // not finished within the timeout.
-func collect(t *testing.T, ch <-chan *Scan, timeout time.Duration) []string {
+func collect(t *testing.T, ch <-chan *scanResult, timeout time.Duration) []string {
 	t.Helper()
 	done := make(chan []string, 1)
 	go func() {
@@ -177,7 +175,7 @@ func collect(t *testing.T, ch <-chan *Scan, timeout time.Duration) []string {
 func TestScanner(t *testing.T) {
 	const n = 50
 	lines := strings.Repeat("The.Matrix.1999.1080p.BluRay.x264-GRP\n", n)
-	s := NewScanner(WithWorkers(4))
+	s := newScanner(withWorkers(4))
 	ctx := t.Context()
 	if v := collect(t, s.ScanReader(ctx, strings.NewReader(lines)), 10*time.Second); len(v) != n {
 		t.Errorf("expected %d results, got: %d", n, len(v))
@@ -194,12 +192,12 @@ func TestScanner_noWorkers(t *testing.T) {
 	const n = 20
 	lines := strings.Repeat("The.Matrix.1999.1080p.BluRay.x264-GRP\n", n)
 	for _, workers := range []int{0, -1} {
-		s := NewScanner(WithWorkers(workers))
+		s := newScanner(withWorkers(workers))
 		if v := collect(t, s.ScanReader(t.Context(), strings.NewReader(lines)), 10*time.Second); len(v) != n {
 			t.Errorf("workers %d: expected %d results, got: %d", workers, n, len(v))
 		}
 	}
-	var s ReleaseScanner
+	var s releaseScanner
 	s.parser = DefaultParser
 	if v := collect(t, s.ScanReader(t.Context(), strings.NewReader(lines)), 10*time.Second); len(v) != n {
 		t.Errorf("zero value: expected %d results, got: %d", n, len(v))
@@ -222,7 +220,7 @@ func TestScanner_panic(t *testing.T) {
 			for range good {
 				buf.WriteString("The.Matrix.1999.1080p.BluRay.x264-GRP\n")
 			}
-			s := NewReleaseScanner(panicParser{DefaultParser}, WithWorkers(workers))
+			s := newReleaseScanner(panicParser{DefaultParser}, withWorkers(workers))
 			ctx := t.Context()
 			v := collect(t, s.ScanReader(ctx, strings.NewReader(buf.String())), 10*time.Second)
 			if len(v) != good {
@@ -230,9 +228,9 @@ func TestScanner_panic(t *testing.T) {
 			}
 			// the panics are reported, not swallowed
 			if e := s.Err(); e == nil {
-				t.Error("expected a ScanRecoverError, got nil")
-			} else if _, ok := errors.AsType[*ScanRecoverError](e); !ok {
-				t.Errorf("expected a *ScanRecoverError, got: %T", e)
+				t.Error("expected a scanRecoverError, got nil")
+			} else if _, ok := errors.AsType[*scanRecoverError](e); !ok {
+				t.Errorf("expected a *scanRecoverError, got: %T", e)
 			}
 		})
 	}
@@ -240,7 +238,7 @@ func TestScanner_panic(t *testing.T) {
 
 func TestScanner_cancel(t *testing.T) {
 	lines := strings.Repeat("The.Matrix.1999.1080p.BluRay.x264-GRP\n", 10000)
-	s := NewScanner(WithWorkers(2))
+	s := newScanner(withWorkers(2))
 	ctx, cancel := context.WithCancel(t.Context())
 	ch := s.ScanReader(ctx, strings.NewReader(lines))
 	<-ch
@@ -251,11 +249,11 @@ func TestScanner_cancel(t *testing.T) {
 
 // scanIDs drains ch, returning the scans in the order they arrived, or fails
 // when the scanner has not finished within the timeout.
-func scanIDs(t *testing.T, ch <-chan *Scan, timeout time.Duration) []*Scan {
+func scanIDs(t *testing.T, ch <-chan *scanResult, timeout time.Duration) []*scanResult {
 	t.Helper()
-	done := make(chan []*Scan, 1)
+	done := make(chan []*scanResult, 1)
 	go func() {
-		var v []*Scan
+		var v []*scanResult
 		for scan := range ch {
 			v = append(v, scan)
 		}
@@ -283,13 +281,13 @@ func numberedLines(n int) []string {
 func TestScanner_reuse(t *testing.T) {
 	lines := numberedLines(5)
 	input := strings.Join(lines, "\n") + "\n"
-	s := NewScanner(WithWorkers(1))
+	s := newScanner(withWorkers(1))
 	for run := range 2 {
 		v := scanIDs(t, s.ScanReader(t.Context(), strings.NewReader(input)), 10*time.Second)
 		if len(v) != len(lines) {
 			t.Fatalf("run %d: expected %d results, got: %d", run, len(lines), len(v))
 		}
-		slices.SortFunc(v, func(a, b *Scan) int { return cmp.Compare(a.ID, b.ID) })
+		slices.SortFunc(v, func(a, b *scanResult) int { return cmp.Compare(a.ID, b.ID) })
 		for i, scan := range v {
 			if want := int64(i + 1); scan.ID != want {
 				t.Errorf("run %d: expected ID %d, got: %d", run, want, scan.ID)
@@ -310,7 +308,7 @@ func TestScanner_order(t *testing.T) {
 	input := strings.Join(lines, "\n") + "\n"
 
 	t.Run("one worker", func(t *testing.T) {
-		s := NewScanner(WithWorkers(1))
+		s := newScanner(withWorkers(1))
 		v := scanIDs(t, s.ScanReader(t.Context(), strings.NewReader(input)), 10*time.Second)
 		if len(v) != n {
 			t.Fatalf("expected %d results, got: %d", n, len(v))
@@ -323,7 +321,7 @@ func TestScanner_order(t *testing.T) {
 	})
 
 	t.Run("eight workers", func(t *testing.T) {
-		s := NewScanner(WithWorkers(8))
+		s := newScanner(withWorkers(8))
 		v := scanIDs(t, s.ScanReader(t.Context(), strings.NewReader(input)), 10*time.Second)
 		if len(v) != n {
 			t.Fatalf("expected %d results, got: %d", n, len(v))
@@ -335,7 +333,7 @@ func TestScanner_order(t *testing.T) {
 			}
 			seen[scan.ID] = true
 		}
-		slices.SortFunc(v, func(a, b *Scan) int { return cmp.Compare(a.ID, b.ID) })
+		slices.SortFunc(v, func(a, b *scanResult) int { return cmp.Compare(a.ID, b.ID) })
 		for i, scan := range v {
 			if scan.ID != int64(i+1) || scan.Line != lines[i] {
 				t.Fatalf("sorted position %d: expected ID %d and line %q, got: %d %q", i, i+1, lines[i], scan.ID, scan.Line)
@@ -347,7 +345,7 @@ func TestScanner_order(t *testing.T) {
 // TestScanner_errReset checks that Err reports the current scan only, and that
 // a panicked line leaves a gap in the IDs.
 func TestScanner_errReset(t *testing.T) {
-	s := NewReleaseScanner(panicParser{DefaultParser}, WithWorkers(2))
+	s := newReleaseScanner(panicParser{DefaultParser}, withWorkers(2))
 
 	bad := "The.Matrix.1999.1080p.BluRay.x264-GRP\nBOOM.line\nThe.Matrix.2000.1080p.BluRay.x264-GRP\n"
 	v := scanIDs(t, s.ScanReader(t.Context(), strings.NewReader(bad)), 10*time.Second)
@@ -359,8 +357,8 @@ func TestScanner_errReset(t *testing.T) {
 			t.Errorf("expected ID 2 to be skipped, got: %q", scan.Line)
 		}
 	}
-	if rerr, ok := errors.AsType[*ScanRecoverError](s.Err()); !ok {
-		t.Fatalf("expected a *ScanRecoverError, got: %v", s.Err())
+	if rerr, ok := errors.AsType[*scanRecoverError](s.Err()); !ok {
+		t.Fatalf("expected a *scanRecoverError, got: %v", s.Err())
 	} else if rerr.ID != 2 {
 		t.Errorf("expected the error for ID 2, got: %d", rerr.ID)
 	}
@@ -380,7 +378,7 @@ func TestScanner_errReset(t *testing.T) {
 // error the scan stores when it ends.
 func TestScanner_errConcurrent(t *testing.T) {
 	input := strings.Join(numberedLines(200), "\n") + "\n"
-	s := NewScanner(WithWorkers(4))
+	s := newScanner(withWorkers(4))
 	ch := s.ScanReader(t.Context(), strings.NewReader(input))
 
 	stop := make(chan struct{})
@@ -406,13 +404,13 @@ func TestScanner_errConcurrent(t *testing.T) {
 // TestScanner_errFirst checks that a scan keeps only the first parser panic,
 // which is the one Err reports.
 func TestScanner_errFirst(t *testing.T) {
-	s := NewReleaseScanner(panicParser{DefaultParser}, WithWorkers(2))
+	s := newReleaseScanner(panicParser{DefaultParser}, withWorkers(2))
 	input := strings.Repeat("BOOM.line\n", 100) + "The.Matrix.1999.1080p.BluRay.x264-GRP\n"
 	if v := scanIDs(t, s.ScanReader(t.Context(), strings.NewReader(input)), 10*time.Second); len(v) != 1 {
 		t.Fatalf("expected 1 result, got: %d", len(v))
 	}
-	if _, ok := errors.AsType[*ScanRecoverError](s.Err()); !ok {
-		t.Fatalf("expected a *ScanRecoverError, got: %v", s.Err())
+	if _, ok := errors.AsType[*scanRecoverError](s.Err()); !ok {
+		t.Fatalf("expected a *scanRecoverError, got: %v", s.Err())
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

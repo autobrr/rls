@@ -21,7 +21,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-//go:generate stringer -type TagType -trimprefix TagType
+//go:generate stringer -type tagType -trimprefix tagType
 
 // Release is release information.
 type Release struct {
@@ -62,10 +62,10 @@ type Release struct {
 
 	Codec []Codec
 	// DynamicRange is the set of dynamic range formats the name gives
-	// ('DV.HDR10' gives DV and HDR10). A hdr row added with WithTaginfo
+	// ('DV.HDR10' gives DV and HDR10). An hdr row added with WithTaginfo
 	// whose tag is one of the seven spellings in another case counts as that
-	// format ('dv' is DV). A row with any other tag gives no format, while its
-	// tag stays in Tags.
+	// format ('dv' is DV). Other spellings appear in the %e output but
+	// contribute no format to DynamicRange.
 	DynamicRange DynamicRange
 	BitDepth     string
 	Audio        []string
@@ -145,49 +145,47 @@ type Release struct {
 	// the name of one file, which the checksum of the file says.
 	pack, single bool
 
-	tags   []Tag
+	tags   []nameTag
 	dates  []int
 	unused []int
 	end    int
 }
 
-// Parse creates a release from src.
+// Parse creates a release from src with DefaultParser.
 func Parse(src []byte) Release {
-	return DefaultParser.ParseRelease(src)
+	return defaultParser().ParseRelease(src)
 }
 
-// ParseString creates a release from src
+// ParseString creates a release from src with DefaultParser.
 func ParseString(src string) Release {
 	// the one copy of the name that the tags of the release share
-	if p, ok := DefaultParser.(*TagParser); ok {
-		tags, end := parseCopy(p, src)
-		return p.state().builder.Build(tags, end)
-	}
-	return DefaultParser.ParseRelease([]byte(src))
+	p := defaultParser()
+	tags, end := parseCopy(p, src)
+	return p.state().builder.Build(tags, end)
 }
 
-// ParseHint creates a release from src with what the caller knows about it.
-// It uses the ParseHint method of DefaultParser. When DefaultParser has been
-// replaced by a Parser without that method, it calls ParseRelease and the hint
-// is ignored.
+// ParseHint creates a release from src with what the caller knows about it,
+// with DefaultParser. See Parser.ParseHint for what the hint changes.
 func ParseHint(src []byte, h Hint) Release {
-	if p, ok := DefaultParser.(interface {
-		ParseHint([]byte, Hint) Release
-	}); ok {
-		return p.ParseHint(src, h)
-	}
-	return DefaultParser.ParseRelease(src)
+	return defaultParser().ParseHint(src, h)
 }
 
 // ParseStringHint creates a release from src with what the caller knows about
-// it. As with ParseHint, the hint is ignored when DefaultParser has no
-// ParseHint method.
+// it, with DefaultParser. See Parser.ParseHint for what the hint changes.
 func ParseStringHint(src string, h Hint) Release {
-	if p, ok := DefaultParser.(*TagParser); ok {
-		tags, end := parseCopy(p, src)
-		return p.buildHint(tags, end, h)
+	p := defaultParser()
+	tags, end := parseCopy(p, src)
+	return p.buildHint(tags, end, h)
+}
+
+// defaultParser returns DefaultParser, and panics with the name of the
+// variable when a caller has set it to nil, where a parse through it would
+// only say that some pointer was nil.
+func defaultParser() *Parser {
+	if p := DefaultParser; p != nil {
+		return p
 	}
-	return ParseHint([]byte(src), h)
+	panic("rls: DefaultParser is nil")
 }
 
 // Format formats the parsed name. A release built by hand or decoded into
@@ -211,7 +209,7 @@ func (r Release) Format(f fmt.State, verb rune) {
 		}
 		fmt.Fprintf(f, "%q", buf.Bytes())
 	case 'v':
-		// Tag.Format uses v for the per-tag form, so print each tag as o
+		// nameTag.Format uses v for the per-tag form, so print each tag as o
 		for _, tag := range r.tags {
 			tag.Format(f, 'o')
 		}
@@ -230,11 +228,6 @@ func (r Release) String() string {
 		v = append(v, fmt.Sprintf("%o", tag))
 	}
 	return strings.Join(v, "")
-}
-
-// Tags returns all tags.
-func (r Release) Tags() []Tag {
-	return r.tags
 }
 
 // maxRangeFill is how many episodes are filled in between the ends of the
@@ -260,7 +253,7 @@ func (r Release) rangeEnd(i int) bool {
 		return false
 	}
 	tag, prev := r.tags[i], r.tags[i-2]
-	if prev.typ != TagTypeSeries || prev.val(1) == "" {
+	if prev.typ != tagTypeSeries || prev.val(1) == "" {
 		return false
 	}
 	if s := tag.val(0); s == "" || s[0] < '0' || s[0] > '9' {
@@ -290,13 +283,13 @@ func (r Release) rangeEnd(i int) bool {
 // them ('Season 1-4 (1-76)').
 func (r Release) seasonRange(i int) int {
 	tag, start := r.tags[i], -1
-	if tag.typ != TagTypeSeries || tag.val(1) == "" || tag.wroteEpisode() {
+	if tag.typ != tagTypeSeries || tag.val(1) == "" || tag.wroteEpisode() {
 		return -1
 	}
-	if i >= 2 && r.tags[i-1].typ == TagTypeDelim && strings.ContainsAny(r.tags[i-1].val(0), "-~") && len(strings.Trim(r.tags[i-1].val(0), "._ ")) == 1 {
+	if i >= 2 && r.tags[i-1].typ == tagTypeDelim && strings.ContainsAny(r.tags[i-1].val(0), "-~") && len(strings.Trim(r.tags[i-1].val(0), "._ ")) == 1 {
 		start = i - 2
 	}
-	if start == -1 || r.tags[start].typ != TagTypeSeries || r.tags[start].val(1) == "" || r.tags[start].wroteEpisode() ||
+	if start == -1 || r.tags[start].typ != tagTypeSeries || r.tags[start].val(1) == "" || r.tags[start].wroteEpisode() ||
 		atoi(r.tags[start].val(1)) >= atoi(tag.val(1)) {
 		return -1
 	}
@@ -317,19 +310,19 @@ func (r Release) seasonRange(i int) int {
 // (01-25)', 'S1 + S2 - 05').
 func (r Release) seasonList(i int) int {
 	tag := r.tags[i]
-	if tag.typ != TagTypeSeries || tag.val(1) == "" || tag.wroteEpisode() {
+	if tag.typ != tagTypeSeries || tag.val(1) == "" || tag.wroteEpisode() {
 		return -1
 	}
 	var sep bool
 	for j := i - 1; j >= 0; j-- {
 		s := strings.Trim(r.tags[j].val(0), " _")
 		switch r.tags[j].typ {
-		case TagTypeDelim, TagTypeWhitespace, TagTypeText:
+		case tagTypeDelim, tagTypeWhitespace, tagTypeText:
 			if s != "" && s != "+" && s != "&" && s != "," {
 				return -1
 			}
 			sep = sep || s != ""
-		case TagTypeSeries:
+		case tagTypeSeries:
 			sep = sep || strings.HasSuffix(s, "&")
 			if !sep || r.tags[j].val(1) == "" || r.tags[j].wroteEpisode() || atoi(r.tags[j].val(1)) >= atoi(tag.val(1)) {
 				return -1
@@ -344,13 +337,13 @@ func (r Release) seasonList(i int) int {
 
 // rangeDelim reports whether the tag is the bare hyphen or tilde that makes a
 // range of the episode tags on its two sides ('E02-E04', 'E29~E31').
-func (tag Tag) rangeDelim() bool {
-	return tag.typ == TagTypeDelim && len(tag.v) != 0 && (tag.v[0] == "-" || tag.v[0] == "~")
+func (tag nameTag) rangeDelim() bool {
+	return tag.typ == tagTypeDelim && len(tag.v) != 0 && (tag.v[0] == "-" || tag.v[0] == "~")
 }
 
 // wroteEpisode reports whether a series tag writes an episode, which a season
 // pack ('S01') does not.
-func (tag Tag) wroteEpisode() bool {
+func (tag nameTag) wroteEpisode() bool {
 	for _, b := range tag.rest(2) {
 		if b != "" && b != "-" {
 			return true
@@ -363,8 +356,8 @@ func (tag Tag) wroteEpisode() bool {
 // '21.5', 'S01E06.5' or 'Ep 5.5', and the empty string for a whole episode.
 // The lexers and the builder's fixHalfEpisode leave the part in the text of
 // the tag, behind the last episode, and it is read from there.
-func (tag Tag) fraction() string {
-	if tag.typ != TagTypeSeries || len(tag.v) < 3 || tag.v[len(tag.v)-1] == "" {
+func (tag nameTag) fraction() string {
+	if tag.typ != tagTypeSeries || len(tag.v) < 3 || tag.v[len(tag.v)-1] == "" {
 		return ""
 	}
 	s := tag.v[0]
@@ -383,7 +376,7 @@ func (tag Tag) fraction() string {
 // continuation reports whether a series tag is written as 'E' and digits
 // ('E06' of 'S01E05-E06'), which continues the season and episode before it
 // rather than numbering the episode a second way ('Episode.1174').
-func (tag Tag) continuation() bool {
+func (tag nameTag) continuation() bool {
 	s := tag.val(0)
 	return len(s) >= 2 && (s[0] == 'E' || s[0] == 'e') && '0' <= s[1] && s[1] <= '9'
 }
@@ -407,24 +400,24 @@ func (r Release) Unused() []string {
 	return unused
 }
 
-// Dates returns date tags not used.
-func (r Release) Dates() []Tag {
-	var dates []Tag
+// dateTags returns date tags not used.
+func (r Release) dateTags() []nameTag {
+	var dates []nameTag
 	for _, i := range r.dates {
 		dates = append(dates, r.tags[i])
 	}
 	return dates
 }
 
-// Tag is a release tag.
-type Tag struct {
-	typ TagType
+// nameTag is a release tag.
+type nameTag struct {
+	typ tagType
 	v   []string
 	f   taginfo.FindFunc
 	// was is the type before the last As with wasBit set, and 0 for a tag
-	// that was never retyped. Keeping both in one field keeps the Tag the
+	// that was never retyped. Keeping both in one field keeps the nameTag the
 	// size it was.
-	was   TagType
+	was   tagType
 	prevf taginfo.FindFunc
 	// ninfo and info are the rows f finds for the captured value and for the
 	// normalized value. Both are fixed by typ, v and f, so they are resolved
@@ -434,9 +427,9 @@ type Tag struct {
 }
 
 // val returns the i'th value of the tag, or "" when the tag has fewer. A zero
-// Tag, or one made by NewTag from too few values for its type, has no value
-// for the accessors to read, and they must not panic on it.
-func (tag Tag) val(i int) string {
+// nameTag, or one made by makeTag from too few values for its type, has no
+// value for the accessors to read, and they must not panic on it.
+func (tag nameTag) val(i int) string {
 	if uint(i) < uint(len(tag.v)) {
 		return tag.v[i]
 	}
@@ -445,7 +438,7 @@ func (tag Tag) val(i int) string {
 
 // rest returns the values of the tag from the i'th on, or nil when the tag
 // has fewer.
-func (tag Tag) rest(i int) []string {
+func (tag nameTag) rest(i int) []string {
 	if i < len(tag.v) {
 		return tag.v[i:]
 	}
@@ -453,7 +446,7 @@ func (tag Tag) rest(i int) []string {
 }
 
 // resolve looks up the tag's rows.
-func (tag Tag) resolve() Tag {
+func (tag nameTag) resolve() nameTag {
 	tag.ninfo, tag.info = nil, nil
 	if tag.f != nil {
 		tag.ninfo = tag.f(tag.val(1))
@@ -462,10 +455,11 @@ func (tag Tag) resolve() Tag {
 	return tag
 }
 
-// NewTag creates a new tag.
-func NewTag(typ TagType, f taginfo.FindFunc, b ...[]byte) Tag {
+// makeTag creates a tag with values of its own, copied from b. See newTag for
+// the tags the lexers make, which share the name.
+func makeTag(typ tagType, f taginfo.FindFunc, b ...[]byte) nameTag {
 	if len(b) < 2 {
-		panic("must provide at least 2 values to NewTag")
+		panic("must provide at least 2 values to makeTag")
 	}
 	v := make([]string, len(b))
 	for i := range b {
@@ -477,22 +471,22 @@ func NewTag(typ TagType, f taginfo.FindFunc, b ...[]byte) Tag {
 		}
 		v[i] = string(b[i])
 	}
-	return Tag{
+	return nameTag{
 		typ: typ,
 		v:   v,
 		f:   f,
 	}.resolve()
 }
 
-// newTag is NewTag for the lexers of this package. A value whose bytes lie in
-// src or in buf becomes a string that shares their memory, where NewTag copies
-// it, and a value from anywhere else is copied. A TagParser hands its lexers a
+// newTag is makeTag for the lexers of this package. A value whose bytes lie in
+// src or in buf becomes a string that shares their memory, where makeTag copies
+// it, and a value from anywhere else is copied. A Parser hands its lexers a
 // src and a buf of its own, so the tags of a parse hold one copy of the name
 // between them. Nothing may write to either once a tag points into it, which
-// the lexers of this package do not, and a lexer of a caller's must not.
-func newTag(src, buf []byte, typ TagType, f *finder, b ...[]byte) Tag {
+// the lexers of this package do not, and a lexer of a test's must not.
+func newTag(src, buf []byte, typ tagType, f *finder, b ...[]byte) nameTag {
 	if len(b) < 2 {
-		panic("must provide at least 2 values to NewTag")
+		panic("must provide at least 2 values to newTag")
 	}
 	v := make([]string, len(b))
 	for i := range b {
@@ -506,7 +500,7 @@ func newTag(src, buf []byte, typ TagType, f *finder, b ...[]byte) Tag {
 			v[i] = string(b[i])
 		}
 	}
-	tag := Tag{
+	tag := nameTag{
 		typ: typ,
 		v:   v,
 	}
@@ -526,22 +520,19 @@ func within(a, b []byte) bool {
 	return base <= p && p-base+uintptr(len(b)) <= uintptr(len(a))
 }
 
-// ParseTags parses tags from src.
-func ParseTags(src []byte) ([]Tag, int) {
-	return DefaultParser.Parse(src)
+// parseTags parses tags from src with DefaultParser.
+func parseTags(src []byte) ([]nameTag, int) {
+	return DefaultParser.parseTags(src)
 }
 
-// ParseTagsString parses tags from src.
-func ParseTagsString(src string) ([]Tag, int) {
-	if p, ok := DefaultParser.(*TagParser); ok {
-		return parseCopy(p, src)
-	}
-	return DefaultParser.Parse([]byte(src))
+// parseTagsString parses tags from src with DefaultParser.
+func parseTagsString(src string) ([]nameTag, int) {
+	return parseCopy(DefaultParser, src)
 }
 
 // As returns a copy of tag as a tag of the specified type.
-func (tag Tag) As(typ TagType, f taginfo.FindFunc) Tag {
-	return Tag{
+func (tag nameTag) As(typ tagType, f taginfo.FindFunc) nameTag {
+	return nameTag{
 		typ:   typ,
 		f:     f,
 		v:     tag.v,
@@ -552,8 +543,8 @@ func (tag Tag) As(typ TagType, f taginfo.FindFunc) Tag {
 
 // as is As for a finder of this package, whose rows it looks up without the
 // two calls of a find func.
-func (tag Tag) as(typ TagType, f *finder) Tag {
-	t := Tag{
+func (tag nameTag) as(typ tagType, f *finder) nameTag {
+	t := nameTag{
 		typ:   typ,
 		v:     tag.v,
 		was:   tag.typ ^ wasBit,
@@ -570,8 +561,8 @@ func (tag Tag) as(typ TagType, f *finder) Tag {
 // remember the type it had, so it is not Retyped. A tag that was never
 // retyped reverts to a whitespace tag, since that is what Prev reports for
 // it.
-func (tag Tag) Revert() Tag {
-	return Tag{
+func (tag nameTag) Revert() nameTag {
+	return nameTag{
 		typ: tag.Prev(),
 		f:   tag.prevf,
 		v:   tag.v,
@@ -579,26 +570,26 @@ func (tag Tag) Revert() Tag {
 }
 
 // Is returns true when tag is of a type.
-func (tag Tag) Is(types ...TagType) bool {
+func (tag nameTag) Is(types ...tagType) bool {
 	return slices.Contains(types, tag.typ)
 }
 
 // Was returns true when the tag's previous type is one of types. A tag that
-// was never retyped reports TagTypeWhitespace, as Prev does. Retyped tells
+// was never retyped reports tagTypeWhitespace, as Prev does. Retyped tells
 // the two apart.
-func (tag Tag) Was(types ...TagType) bool {
+func (tag nameTag) Was(types ...tagType) bool {
 	prev := tag.Prev()
 	return slices.Contains(types, prev)
 }
 
 // Info retrieves the tag's tag info.
-func (tag Tag) Info() *taginfo.Taginfo {
+func (tag nameTag) Info() *taginfo.Taginfo {
 	return tag.info
 }
 
 // SingleEp returns true when the
-func (tag Tag) SingleEp() bool {
-	if tag.typ.Is(TagTypeSeries) {
+func (tag nameTag) SingleEp() bool {
+	if tag.typ.Is(tagTypeSeries) {
 		s, e := tag.Series()
 		return s == 0 && e != 0 && tag.val(1) == "" && tag.val(0) == tag.val(2)
 	}
@@ -606,7 +597,7 @@ func (tag Tag) SingleEp() bool {
 }
 
 // InfoType returns the associated tag info type.
-func (tag Tag) InfoType() Type {
+func (tag nameTag) InfoType() Type {
 	if info := tag.Info(); info != nil {
 		return Type(info.Type())
 	}
@@ -614,7 +605,7 @@ func (tag Tag) InfoType() Type {
 }
 
 // InfoExcl returns the associated tag info excl.
-func (tag Tag) InfoExcl() bool {
+func (tag nameTag) InfoExcl() bool {
 	if info := tag.Info(); info != nil {
 		return info.Excl()
 	}
@@ -622,38 +613,39 @@ func (tag Tag) InfoExcl() bool {
 }
 
 // TagType returns the tag's tag type.
-func (tag Tag) TagType() TagType {
+func (tag nameTag) TagType() tagType {
 	return tag.typ
 }
 
 // Prev returns the tag's previous tag type. A tag that was never retyped
-// reports TagTypeWhitespace, which is the zero value, and so does a tag that
+// reports tagTypeWhitespace, which is the zero value, and so does a tag that
 // Revert returned. Prev cannot tell either from a tag that was whitespace
 // before. Retyped can.
-func (tag Tag) Prev() TagType {
+func (tag nameTag) Prev() tagType {
 	if tag.was == 0 {
-		return TagTypeWhitespace
+		return tagTypeWhitespace
 	}
 	return tag.was ^ wasBit
 }
 
 // Retyped reports whether the tag was given another type after it was read.
 // It is true for a tag that As returned, whatever type As gave it, and false
-// for a tag as the lexer made it, for the zero Tag and for a tag that Revert
-// returned. It answers what Prev() == TagTypeWhitespace cannot, because a tag
-// that was never retyped and a tag that was whitespace before give the same
-// Prev.
-func (tag Tag) Retyped() bool {
+// for a tag as the lexer made it, for the zero nameTag and for a tag that
+// Revert returned. It answers what Prev() == tagTypeWhitespace cannot, because
+// a tag that was never retyped and a tag that was whitespace before give the
+// same Prev.
+func (tag nameTag) Retyped() bool {
 	return tag.was != 0
 }
 
-// wasBit is set in Tag.was beside the previous type. It is the sign bit, so
+// wasBit is set in nameTag.was beside the previous type. It is the sign bit, so
 // that the one type a retyped tag cannot be told to have had is the lowest
-// int, where the plain "type plus one" would lose TagType(-1).
-const wasBit TagType = math.MinInt
+// int, where the plain "type plus one" would lose tagType(-1).
+// Keep it untyped so stringer does not emit a machine-sized mask as a tag.
+const wasBit = math.MinInt
 
 // InfoTitle retrieves the tag's title.
-func (tag Tag) InfoTitle() string {
+func (tag nameTag) InfoTitle() string {
 	if info := tag.Info(); info != nil {
 		_, s := info.Expand(tag.val(1))
 		return s
@@ -665,7 +657,7 @@ func (tag Tag) InfoTitle() string {
 // with $1, $2, ... $N in its tag takes them from its own match of s: the
 // tag's values hold the capture groups of every tag info of the type, so
 // their positions say nothing about the one that matched.
-func (tag Tag) normalize(s string) string {
+func (tag nameTag) normalize(s string) string {
 	if tag.f != nil {
 		// every caller passes the captured value, which is what ninfo is for
 		info := tag.ninfo
@@ -680,25 +672,25 @@ func (tag Tag) normalize(s string) string {
 }
 
 // Normalize returns the normalized string for the tag.
-func (tag Tag) Normalize() string {
+func (tag nameTag) Normalize() string {
 	switch tag.typ {
-	case TagTypeWhitespace:
+	case tagTypeWhitespace:
 		return tag.Whitespace()
-	case TagTypeDelim:
+	case tagTypeDelim:
 		return tag.Delim()
-	case TagTypeText:
+	case tagTypeText:
 		return tag.Text()
-	case TagTypePlatform:
+	case tagTypePlatform:
 		return tag.Platform()
-	case TagTypeArch:
+	case tagTypeArch:
 		return tag.Arch()
-	case TagTypeSource:
+	case tagTypeSource:
 		return tag.Source()
-	case TagTypeResolution:
+	case tagTypeResolution:
 		return tag.Resolution()
-	case TagTypeCollection:
+	case tagTypeCollection:
 		return tag.Collection()
-	case TagTypeDate:
+	case tagTypeDate:
 		year, month, day := tag.Date()
 		if month != 0 && day != 0 {
 			return fmt.Sprintf("%d-%02d-%02d", year, month, day)
@@ -707,47 +699,47 @@ func (tag Tag) Normalize() string {
 			return fmt.Sprintf("%d-%d", year, last)
 		}
 		return strconv.Itoa(year)
-	case TagTypeSeries:
+	case tagTypeSeries:
 		series, episode := tag.Series()
 		if episode != 0 {
 			return fmt.Sprintf("S%02dE%02d", series, episode)
 		}
 		return fmt.Sprintf("S%02d", series)
-	case TagTypeVersion:
+	case tagTypeVersion:
 		return tag.Version()
-	case TagTypeDisc:
+	case tagTypeDisc:
 		return tag.Disc()
-	case TagTypeCodec:
+	case tagTypeCodec:
 		return tag.Codec()
-	case TagTypeHDR:
+	case tagTypeHDR:
 		return tag.HDR()
-	case TagTypeBitDepth:
+	case tagTypeBitDepth:
 		return tag.BitDepth()
-	case TagTypeAudio:
+	case tagTypeAudio:
 		return tag.Audio()
-	case TagTypeChannels:
+	case tagTypeChannels:
 		return tag.Channels()
-	case TagTypeOther:
+	case tagTypeOther:
 		return tag.Other()
-	case TagTypeCut:
+	case tagTypeCut:
 		return tag.Cut()
-	case TagTypeEdition:
+	case tagTypeEdition:
 		return tag.Edition()
-	case TagTypeLanguage:
+	case tagTypeLanguage:
 		return tag.Language()
-	case TagTypeSize:
+	case tagTypeSize:
 		return tag.Size()
-	case TagTypeRegion:
+	case tagTypeRegion:
 		return tag.Region()
-	case TagTypeContainer:
+	case tagTypeContainer:
 		return tag.Container()
-	case TagTypeGenre:
+	case tagTypeGenre:
 		return tag.Genre()
-	case TagTypeID:
+	case tagTypeID:
 		return tag.ID()
-	case TagTypeGroup:
+	case tagTypeGroup:
 		return tag.Group()
-	case TagTypeMeta:
+	case tagTypeMeta:
 		typ, s := tag.Meta()
 		switch typ {
 		case "site", "sum":
@@ -763,9 +755,9 @@ func (tag Tag) Normalize() string {
 			return "[REQ]"
 		}
 		return "[[" + typ + ":" + s + "]]"
-	case TagTypeExt:
+	case tagTypeExt:
 		return tag.Ext()
-	case TagTypeFrameRate:
+	case tagTypeFrameRate:
 		return tag.FrameRate()
 	case tagTypeUnit:
 		// the kind, and what it counts or names: 'ova 02', 'special 01 -
@@ -777,7 +769,7 @@ func (tag Tag) Normalize() string {
 }
 
 // Match determines if s matches the tag.
-func (tag Tag) Match(s string, verb rune, types ...TagType) bool {
+func (tag nameTag) Match(s string, verb rune, types ...tagType) bool {
 	if len(types) != 0 && !tag.Is(types...) {
 		return false
 	}
@@ -840,7 +832,7 @@ func matchRE(s string) *regexp.Regexp {
 //	s - normalized capture value (2009)
 //	r - same as s
 //	e - tag type and normal value (as in s) surrounded by angle brackets (<Date:2009>)
-func (tag Tag) Format(f fmt.State, verb rune) {
+func (tag nameTag) Format(f fmt.State, verb rune) {
 	var buf []byte
 	switch verb {
 	case 'q':
@@ -860,7 +852,7 @@ func (tag Tag) Format(f fmt.State, verb rune) {
 
 // typeName returns the name of the type of the tag as Format prints it,
 // which is 'Unit' for a tag of the structure stage, see tagTypeUnit.
-func (tag Tag) typeName() string {
+func (tag nameTag) typeName() string {
 	if tag.typ == tagTypeUnit {
 		return "Unit"
 	}
@@ -868,23 +860,23 @@ func (tag Tag) typeName() string {
 }
 
 // Whitespace normalizes the whitespace value.
-func (tag Tag) Whitespace() string {
+func (tag nameTag) Whitespace() string {
 	return tag.val(1)
 }
 
 // Delim normalizes the delimiter value.
-func (tag Tag) Delim() string {
+func (tag nameTag) Delim() string {
 	return tag.val(1)
 }
 
 // Text normalizes the text value.
-func (tag Tag) Text() string {
+func (tag nameTag) Text() string {
 	// what was a date or a series reads as it was written
 	i := 1
 	switch tag.was {
-	case TagTypeDate ^ wasBit, TagTypeSeries ^ wasBit:
+	case tagTypeDate ^ wasBit, tagTypeSeries ^ wasBit:
 		i = 0
-	case TagTypeChannels ^ wasBit:
+	case tagTypeChannels ^ wasBit:
 		return tag.Channels()
 	}
 	if i < len(tag.v) {
@@ -894,36 +886,36 @@ func (tag Tag) Text() string {
 }
 
 // TextReplace normalizes the text value and replaces the supplied string.
-func (tag Tag) TextReplace(old, newstr string, n int) string {
+func (tag nameTag) TextReplace(old, newstr string, n int) string {
 	s := tag.Text()
-	if tag.was == TagTypeChannels^wasBit {
+	if tag.was == tagTypeChannels^wasBit {
 		return s
 	}
 	return strings.Replace(s, old, newstr, n)
 }
 
 // Platform normalizes the platform value.
-func (tag Tag) Platform() string {
+func (tag nameTag) Platform() string {
 	return tag.normalize(tag.val(1))
 }
 
 // Arch normalizes the arch value.
-func (tag Tag) Arch() string {
+func (tag nameTag) Arch() string {
 	return tag.normalize(tag.val(1))
 }
 
 // Source normalizes the source value.
-func (tag Tag) Source() string {
+func (tag nameTag) Source() string {
 	return tag.normalize(tag.val(1))
 }
 
 // Resolution normalizes the resolution value.
-func (tag Tag) Resolution() string {
+func (tag nameTag) Resolution() string {
 	return tag.normalize(tag.val(1))
 }
 
 // Collection normalizes the collection value.
-func (tag Tag) Collection() string {
+func (tag nameTag) Collection() string {
 	return tag.normalize(tag.val(1))
 }
 
@@ -946,14 +938,14 @@ func atoi(s string) int {
 }
 
 // Date normalizes the date value.
-func (tag Tag) Date() (int, int, int) {
+func (tag nameTag) Date() (int, int, int) {
 	year, month, day := atoi(tag.val(1)), atoi(tag.val(2)), atoi(tag.val(3))
 	return year, month, day
 }
 
 // yearEnd returns the last year of a date written as a range of years
 // ('2014-2015'), or 0.
-func (tag Tag) yearEnd() int {
+func (tag nameTag) yearEnd() int {
 	if len(tag.v) > 4 {
 		return atoi(tag.v[4])
 	}
@@ -961,7 +953,7 @@ func (tag Tag) yearEnd() int {
 }
 
 // Series normalizes the series value.
-func (tag Tag) Series() (int, int) {
+func (tag nameTag) Series() (int, int) {
 	series, episode := atoi(tag.val(1)), atoi(tag.val(2))
 	return series, episode
 }
@@ -970,14 +962,14 @@ func (tag Tag) Series() (int, int) {
 // them the ends of a range ('E05-07'), and the episodes in between are
 // included. A written episode 0 is included ('E00'), and a tag that writes no
 // episode gives none ('S01').
-func (tag Tag) Episodes() []int {
+func (tag nameTag) Episodes() []int {
 	fill := maxRangeFill
 	return tag.episodes(&fill)
 }
 
 // episodes is Episodes with the number of episodes it may fill ranges with in
 // fill, which it counts down. A range wider than that is left as its ends.
-func (tag Tag) episodes(fill *int) []int {
+func (tag nameTag) episodes(fill *int) []int {
 	var v []int
 	prev, ranged := -1, false
 	for _, b := range tag.rest(2) {
@@ -1003,12 +995,12 @@ func (tag Tag) episodes(fill *int) []int {
 }
 
 // Version normalizes the version value.
-func (tag Tag) Version() string {
+func (tag nameTag) Version() string {
 	return tag.val(1)
 }
 
 // Disc normmalizes the disc value.
-func (tag Tag) Disc() string {
+func (tag nameTag) Disc() string {
 	if len(tag.v) < 3 {
 		return ""
 	}
@@ -1025,27 +1017,27 @@ func (tag Tag) Disc() string {
 }
 
 // Codec normalizes a codec value.
-func (tag Tag) Codec() string {
+func (tag nameTag) Codec() string {
 	return tag.normalize(tag.val(1))
 }
 
 // HDR normalizes a hdr value.
-func (tag Tag) HDR() string {
+func (tag nameTag) HDR() string {
 	return tag.normalize(tag.val(1))
 }
 
 // BitDepth normalizes a bitdepth value.
-func (tag Tag) BitDepth() string {
+func (tag nameTag) BitDepth() string {
 	return tag.normalize(tag.val(1))
 }
 
 // Audio normalizes an audio value.
-func (tag Tag) Audio() string {
+func (tag nameTag) Audio() string {
 	return tag.normalize(tag.val(1))
 }
 
 // Channels normalizes an channels value.
-func (tag Tag) Channels() string {
+func (tag nameTag) Channels() string {
 	s := strings.Map(func(r rune) rune {
 		switch r {
 		case '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
@@ -1060,7 +1052,7 @@ func (tag Tag) Channels() string {
 }
 
 // Other normalizes the other value.
-func (tag Tag) Other() string {
+func (tag nameTag) Other() string {
 	s := tag.normalize(tag.val(1))
 	switch y := strings.ToUpper(s); y {
 	case "19XX", "20XX":
@@ -1070,107 +1062,107 @@ func (tag Tag) Other() string {
 }
 
 // Cut normalizes the cut value.
-func (tag Tag) Cut() string {
+func (tag nameTag) Cut() string {
 	return tag.normalize(tag.val(1))
 }
 
 // Edition normalizes the edition value.
-func (tag Tag) Edition() string {
+func (tag nameTag) Edition() string {
 	return tag.normalize(tag.val(1))
 }
 
 // Language normalizes the language value.
-func (tag Tag) Language() string {
+func (tag nameTag) Language() string {
 	return tag.normalize(tag.val(1))
 }
 
 // Size normalizes the size value.
-func (tag Tag) Size() string {
+func (tag nameTag) Size() string {
 	return strings.ReplaceAll(strings.ToUpper(tag.normalize(tag.val(1))), "I", "i")
 }
 
 // Region normalizes the region value.
-func (tag Tag) Region() string {
+func (tag nameTag) Region() string {
 	return tag.normalize(tag.val(1))
 }
 
 // Container normalizes the container value.
-func (tag Tag) Container() string {
+func (tag nameTag) Container() string {
 	return tag.normalize(tag.val(1))
 }
 
 // Genre normalizes the genre value.
-func (tag Tag) Genre() string {
+func (tag nameTag) Genre() string {
 	return tag.normalize(tag.val(1))
 }
 
 // ID normalizes the id value.
-func (tag Tag) ID() string {
+func (tag nameTag) ID() string {
 	return tag.normalize(tag.val(1))
 }
 
 // Group normalizes the group value.
-func (tag Tag) Group() string {
+func (tag nameTag) Group() string {
 	return tag.val(1)
 }
 
 // Meta normalizes a file meta value.
-func (tag Tag) Meta() (string, string) {
+func (tag nameTag) Meta() (string, string) {
 	return tag.val(1), tag.val(2)
 }
 
 // Ext normalizes a file ext value.
-func (tag Tag) Ext() string {
+func (tag nameTag) Ext() string {
 	return strings.ToLower(tag.val(1))
 }
 
 // FrameRate normalizes a frame rate value.
-func (tag Tag) FrameRate() string {
+func (tag nameTag) FrameRate() string {
 	if len(tag.v) < 2 {
 		return ""
 	}
 	return tag.v[1] + "fps"
 }
 
-// TagType is a tag type.
-type TagType int
+// tagType is a tag type.
+type tagType int
 
-// TagType values.
+// The tag types.
 const (
-	TagTypeWhitespace TagType = iota
-	TagTypeDelim
-	TagTypeText
-	TagTypePlatform
-	TagTypeArch
-	TagTypeSource
-	TagTypeResolution
-	TagTypeCollection
-	TagTypeDate
-	TagTypeSeries
-	TagTypeVersion
-	TagTypeDisc
-	TagTypeCodec
-	TagTypeHDR
-	TagTypeBitDepth
-	TagTypeAudio
-	TagTypeChannels
-	TagTypeOther
-	TagTypeCut
-	TagTypeEdition
-	TagTypeLanguage
-	TagTypeSize
-	TagTypeRegion
-	TagTypeContainer
-	TagTypeGenre
-	TagTypeID
-	TagTypeGroup
-	TagTypeMeta
-	TagTypeExt
-	TagTypeFrameRate
+	tagTypeWhitespace tagType = iota
+	tagTypeDelim
+	tagTypeText
+	tagTypePlatform
+	tagTypeArch
+	tagTypeSource
+	tagTypeResolution
+	tagTypeCollection
+	tagTypeDate
+	tagTypeSeries
+	tagTypeVersion
+	tagTypeDisc
+	tagTypeCodec
+	tagTypeHDR
+	tagTypeBitDepth
+	tagTypeAudio
+	tagTypeChannels
+	tagTypeOther
+	tagTypeCut
+	tagTypeEdition
+	tagTypeLanguage
+	tagTypeSize
+	tagTypeRegion
+	tagTypeContainer
+	tagTypeGenre
+	tagTypeID
+	tagTypeGroup
+	tagTypeMeta
+	tagTypeExt
+	tagTypeFrameRate
 )
 
 // Is returns true when tag type is in types.
-func (typ TagType) Is(types ...TagType) bool {
+func (typ tagType) Is(types ...tagType) bool {
 	return slices.Contains(types, typ)
 }
 
@@ -1268,52 +1260,51 @@ func (typ Type) Is(types ...Type) bool {
 	return slices.Contains(types, typ)
 }
 
-// Builder is the interface for release builders.
-type Builder interface {
-	Build([]Tag, int) Release
+// releaseBuilder is the interface for release builders.
+type releaseBuilder interface {
+	Build([]nameTag, int) Release
 }
 
-// Parser is the interface for parsers.
-type Parser interface {
-	Parse([]byte) ([]Tag, int)
-	ParseRelease([]byte) Release
-}
+// defaultBuilder is the default release tag builder.
+var defaultBuilder releaseBuilder
 
-// NewDefaultParser creates a new default tag parser.
-func NewDefaultParser() Parser {
-	return NewTagParser(taginfo.All(), DefaultLexers()...)
-}
-
-// DefaultBuilder is the default release tag builder.
-var DefaultBuilder Builder
-
-// DefaultParser is the default tag parser.
+// DefaultParser is the parser that Parse, ParseString, ParseHint and
+// ParseStringHint parse with. A program that wants names read with rows of
+// its own assigns a parser made with NewParser, once, before anything parses:
+// 'rls.DefaultParser = rls.NewParser(rls.WithTaginfo(extra))'. When it is nil
+// the four functions panic with 'rls: DefaultParser is nil'.
 //
-// The built-in one is a *TagParser that is built when it first parses, so a
-// program that never parses, or that assigns its own parser here before it
-// parses, does not pay for it.
-var DefaultParser Parser
+// The built-in one is a zero Parser. What it parses with is built when it
+// first parses, so a program that never parses, or that assigns its own
+// parser here before it parses, does not pay for it.
+var DefaultParser *Parser
 
-// defaultBuilds counts the times the built-in default parser was built, for
-// the tests.
+// defaultBuilds counts the times builtin built its state, for the tests.
 var defaultBuilds atomic.Int32
 
-// newDefaultTagParser returns the built-in default parser, unbuilt. It is
-// built with builder, the DefaultBuilder of the time the package was
-// initialized, as it was when it was built there.
-func newDefaultTagParser(builder Builder) *TagParser {
-	return &TagParser{load: sync.OnceValue(func() *tagParser {
+// builtin returns what a zero Parser parses with: the built-in tag infos and
+// the default lexers. It builds that when first called, once however many
+// goroutines call it, and every zero Parser shares the result, the built-in
+// DefaultParser among them. init sets it.
+var builtin func() *tagParser
+
+// lazyState returns a func for builtin. The state is built with builder, the
+// defaultBuilder of the time the package was initialized, whatever
+// defaultBuilder is when the state is built.
+func lazyState(builder releaseBuilder) func() *tagParser {
+	return sync.OnceValue(func() *tagParser {
 		defaultBuilds.Add(1)
-		return &newTagParser(builder, taginfo.All(), DefaultLexers()...).tagParser
-	})}
+		return &newTagParser(builder, taginfo.All(), defaultLexers()...).tagParser
+	})
 }
 
 func init() {
 	for i := Unknown; i <= Series; i++ {
 		taginfo.RegisterType(i.String(), int(i))
 	}
-	DefaultBuilder = NewTagBuilder()
-	DefaultParser = newDefaultTagParser(DefaultBuilder)
+	defaultBuilder = newTagBuilder()
+	builtin = lazyState(defaultBuilder)
+	DefaultParser = new(Parser)
 }
 
 // CompareMap is the release compare map. Modifying this will alter the order
@@ -1599,19 +1590,19 @@ func roman(c byte) int {
 	return 0
 }
 
-// Find finds a tag.
-func Find(tags []Tag, s string, count int, verb rune, types ...TagType) ([]Tag, int) {
+// findTags finds a tag.
+func findTags(tags []nameTag, s string, count int, verb rune, types ...tagType) ([]nameTag, int) {
 	// a count below 0 or past the tags means all of them
 	if count < 0 || count > len(tags) {
 		count = len(tags)
 	}
 	// copy
 	if s == "" && len(types) == 0 {
-		v := make([]Tag, count)
+		v := make([]nameTag, count)
 		copy(v, tags[:count])
 		return v, count
 	}
-	var v []Tag
+	var v []nameTag
 	var i int
 	// collect matching
 	for ; i < len(tags) && len(v) < count; i++ {

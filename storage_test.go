@@ -28,21 +28,21 @@ var storageNames = []string{
 func TestParseOwnsName(t *testing.T) {
 	for _, name := range storageNames {
 		b := []byte(name)
-		tags, _ := DefaultParser.Parse(b)
+		tags, _ := DefaultParser.parseTags(b)
 		r := Parse(b)
 		h := ParseHint(b, Hint{Type: Movie, DayFirst: true})
-		exp := fmt.Sprintf("%q %q %q %q %q", tags, r.Tags(), h.Tags(), r.Title, h.Subtitle)
+		exp := fmt.Sprintf("%q %q %q %q %q", tags, r.tags, h.tags, r.Title, h.Subtitle)
 		for i := range b {
 			b[i] = 'x'
 		}
-		if s := fmt.Sprintf("%q %q %q %q %q", tags, r.Tags(), h.Tags(), r.Title, h.Subtitle); s != exp {
+		if s := fmt.Sprintf("%q %q %q %q %q", tags, r.tags, h.tags, r.Title, h.Subtitle); s != exp {
 			t.Errorf("%q: expected the tags to keep their values when the bytes change\n%s\ngot:\n%s", name, exp, s)
 		}
 		// a string made at run time, which a release must not point into
 		s := strings.Clone(name)
 		lo := uintptr(unsafe.Pointer(unsafe.StringData(s)))
-		tags, _ = ParseTagsString(s)
-		for _, tags := range [][]Tag{tags, ParseString(s).Tags(), ParseStringHint(s, Hint{}).Tags()} {
+		tags, _ = parseTagsString(s)
+		for _, tags := range [][]nameTag{tags, ParseString(s).tags, ParseStringHint(s, Hint{}).tags} {
 			for _, tag := range tags {
 				for _, v := range tag.v {
 					if p := uintptr(unsafe.Pointer(unsafe.StringData(v))); v != "" && lo <= p && p < lo+uintptr(len(s)) {
@@ -91,7 +91,7 @@ func TestParseReadOnly(t *testing.T) {
 func TestParseAllocs(t *testing.T) {
 	// a release holds a tag for every token of its name, so the size of one
 	// is most of what a kept release costs
-	if n := unsafe.Sizeof(Tag{}); n > 72 {
+	if n := unsafe.Sizeof(nameTag{}); n > 72 {
 		t.Errorf("expected a tag of at most 72 bytes, got: %d", n)
 	}
 	if poolDrops() {
@@ -102,10 +102,10 @@ func TestParseAllocs(t *testing.T) {
 	// 33 when this was written: the name with its working copy, the tags,
 	// for each of the 20 tags its values, and what the regexps that match
 	// give back
-	if n := testing.AllocsPerRun(100, func() { DefaultParser.Parse(b) }); n > 34 {
+	if n := testing.AllocsPerRun(100, func() { DefaultParser.parseTags(b) }); n > 34 {
 		t.Errorf("expected at most 34 allocations for the tags, got: %v", n)
 	}
-	if n := testing.AllocsPerRun(100, func() { ParseTagsString(name) }); n > 34 {
+	if n := testing.AllocsPerRun(100, func() { parseTagsString(name) }); n > 34 {
 		t.Errorf("expected at most 34 allocations for the tags of a string, got: %v", n)
 	}
 	// 49 when this was written
@@ -117,7 +117,7 @@ func TestParseAllocs(t *testing.T) {
 	// join makes: 27 when this was written, 26 of them for the 11 tags lexed
 	const cut = "[SubsPlease] Show Title - 01 (1080p) [ABCD1234].mkv"
 	b = []byte(cut)
-	if n := testing.AllocsPerRun(100, func() { DefaultParser.Parse(b) }); n > 28 {
+	if n := testing.AllocsPerRun(100, func() { DefaultParser.parseTags(b) }); n > 28 {
 		t.Errorf("expected at most 28 allocations for the tags of %q, got: %v", cut, n)
 	}
 }
@@ -141,15 +141,15 @@ var scratchNames = sync.OnceValue(func() []string {
 // and are a slice of their own: not the scratch they were lexed into, and not
 // the tags of another parse.
 func TestParseExactTags(t *testing.T) {
-	var prev []Tag
+	var prev []nameTag
 	for _, name := range scratchNames() {
-		for k, tags := range [][]Tag{
-			tagsOf(DefaultParser.Parse([]byte(name))),
-			tagsOf(ParseTagsString(name)),
-			ParseString(name).Tags(),
-			Parse([]byte(name)).Tags(),
-			ParseStringHint(name, Hint{DayFirst: true}).Tags(),
-			ParseHint([]byte(name), Hint{Type: Movie}).Tags(),
+		for k, tags := range [][]nameTag{
+			tagsOf(DefaultParser.parseTags([]byte(name))),
+			tagsOf(parseTagsString(name)),
+			ParseString(name).tags,
+			Parse([]byte(name)).tags,
+			ParseStringHint(name, Hint{DayFirst: true}).tags,
+			ParseHint([]byte(name), Hint{Type: Movie}).tags,
 		} {
 			if cap(tags) != len(tags) {
 				t.Errorf("%.40q: parse %d: expected room for the %d tags and no more, got: %d", name, k, len(tags), cap(tags))
@@ -165,7 +165,7 @@ func TestParseExactTags(t *testing.T) {
 }
 
 // tagsOf returns the tags of a parse without where they end.
-func tagsOf(tags []Tag, _ int) []Tag {
+func tagsOf(tags []nameTag, _ int) []nameTag {
 	return tags
 }
 
@@ -176,7 +176,7 @@ func TestParseKeepsAfterReuse(t *testing.T) {
 	names := append(scratchNames(), benchCorpus(t)[:100]...)
 	type kept struct {
 		r    Release
-		tags []Tag
+		tags []nameTag
 		end  int
 		// what they printed as right after the parse
 		release, list string
@@ -185,9 +185,9 @@ func TestParseKeepsAfterReuse(t *testing.T) {
 	for round := range 3 {
 		for k, name := range names {
 			r := ParseString(name)
-			tags, end := ParseTagsString(name)
+			tags, end := parseTagsString(name)
 			if round == 0 {
-				keep[k] = kept{r, tags, end, fmt.Sprintf("%q %q", r.Tags(), r.Title), tagList(tags)}
+				keep[k] = kept{r, tags, end, fmt.Sprintf("%q %q", r.tags, r.Title), tagList(tags)}
 				continue
 			}
 			// every parse of a name gives what the first one gave
@@ -201,7 +201,7 @@ func TestParseKeepsAfterReuse(t *testing.T) {
 	}
 	// and what was kept is what it was
 	for k, name := range names {
-		if s := fmt.Sprintf("%q %q", keep[k].r.Tags(), keep[k].r.Title); s != keep[k].release {
+		if s := fmt.Sprintf("%q %q", keep[k].r.tags, keep[k].r.Title); s != keep[k].release {
 			t.Errorf("%.40q: expected the kept release to stay\n%s\ngot:\n%s", name, keep[k].release, s)
 		}
 		if s := tagList(keep[k].tags); s != keep[k].list {
@@ -243,7 +243,7 @@ func TestParseConcurrent(t *testing.T) {
 				case 1:
 					got[w][k] = p.ParseHint([]byte(names[k]), Hint{})
 				default:
-					got[w][k] = p.builder.Build(p.Parse([]byte(names[k])))
+					got[w][k] = p.builder.Build(p.parseTags([]byte(names[k])))
 				}
 			}
 		})
@@ -315,25 +315,25 @@ func TestParseCallerLexerKeepsTags(t *testing.T) {
 	if !NewParser().pooled {
 		t.Errorf("expected a parser with the default lexers to lex into scratch")
 	}
-	var kept [][]Tag
+	var kept [][]nameTag
 	var lists []string
-	keeper := func(src, buf []byte, start, end []Tag, i, n int) ([]Tag, []Tag, int, int, bool) {
+	keeper := func(src, buf []byte, start, end []nameTag, i, n int) ([]nameTag, []nameTag, int, int, bool) {
 		kept, lists = append(kept, start, end), append(lists, tagList(start), tagList(end))
 		return start, end, i, n, false
 	}
-	wrapped := NewRegexpLexer(TagTypeContainer, true)
+	wrapped := newRegexpLexer(tagTypeContainer, true)
 	inner := wrapped.Lex
-	wrapped.Lex = func(src, buf []byte, start, end []Tag, i, n int) ([]Tag, []Tag, int, int, bool) {
+	wrapped.Lex = func(src, buf []byte, start, end []nameTag, i, n int) ([]nameTag, []nameTag, int, int, bool) {
 		keeper(src, buf, start, end, i, n)
 		return inner(src, buf, start, end, i, n)
 	}
-	for name, lexers := range map[string][]Lexer{
-		"a lexer of its own":         append(DefaultLexers(), TagLexer{Lex: keeper}),
-		"a lexer that runs once":     append([]Lexer{TagLexer{Lex: keeper, Once: true}}, DefaultLexers()...),
-		"a wrapped lex func":         append(DefaultLexers(), wrapped),
-		"a lex func handed on as is": append(DefaultLexers(), handedOn{TagLexer{Lex: keeper}}),
+	for name, lexers := range map[string][]nameLexer{
+		"a lexer of its own":         append(defaultLexers(), tagLexer{Lex: keeper}),
+		"a lexer that runs once":     append([]nameLexer{tagLexer{Lex: keeper, Once: true}}, defaultLexers()...),
+		"a wrapped lex func":         append(defaultLexers(), wrapped),
+		"a lex func handed on as is": append(defaultLexers(), handedOn{tagLexer{Lex: keeper}}),
 	} {
-		p := NewParser(WithLexers(lexers...))
+		p := NewParser(withLexers(lexers...))
 		if p.pooled {
 			t.Errorf("%s: expected the parser not to lex into scratch", name)
 		}
@@ -360,7 +360,7 @@ func TestParseCallerLexerKeepsTags(t *testing.T) {
 	}
 	// a lexer of this package under a type of a caller's is still one of
 	// this package's
-	if !NewParser(WithLexers(append(DefaultLexers(), handedOn{NewEpisodeLexer()})...)).pooled {
+	if !NewParser(withLexers(append(defaultLexers(), handedOn{newEpisodeLexer()})...)).pooled {
 		t.Errorf("expected a parser with a lexer of this package handed on to lex into scratch")
 	}
 }
@@ -370,9 +370,9 @@ func TestParseCallerLexerKeepsTags(t *testing.T) {
 // gets room of its own, and that the scratch is given back empty, whatever
 // the lexers made of it.
 func TestTagScratch(t *testing.T) {
-	tag := NewTag(TagTypeText, nil, []byte("x"), []byte("x"))
-	empty := func(tags []Tag) bool {
-		return !slices.ContainsFunc(tags[:cap(tags)], func(tag Tag) bool { return tag.v != nil })
+	tag := makeTag(tagTypeText, nil, []byte("x"), []byte("x"))
+	empty := func(tags []nameTag) bool {
+		return !slices.ContainsFunc(tags[:cap(tags)], func(tag nameTag) bool { return tag.v != nil })
 	}
 	sc := new(tagScratch)
 	for _, n := range []int{0, 60, 300, 2*maxScratch - 16} {
@@ -410,7 +410,7 @@ func TestTagScratch(t *testing.T) {
 	if unsafe.SliceData(start) == room {
 		t.Fatalf("expected the tags to outgrow the room")
 	}
-	sc.give(start, []Tag{tag, tag})
+	sc.give(start, []nameTag{tag, tag})
 	if unsafe.SliceData(sc.start) != room || !empty(sc.start) || !empty(sc.end) || cap(sc.end) != endScratch {
 		t.Fatalf("expected the scratch to keep its own room, empty")
 	}
