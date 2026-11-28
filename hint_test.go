@@ -208,6 +208,22 @@ func TestParseHintType(t *testing.T) {
 					slices.Equal(r.Codec, []string{"XViD"}) && len(r.Other) == 0 && r.Group == "GRP"
 			},
 		},
+		// an album whose title opens with a number reads as an absolute
+		// episode, and as music the number is the start of the album title
+		{
+			"Cedar Harbor - 7-Rooms [2025 - 12345678901]", Episode, Music,
+			func(r Release) bool {
+				return r.Artist == "Cedar Harbor" && r.Title == "7-Rooms" && r.Year == 2025 &&
+					r.Series == 0 && r.Episode == 0
+			},
+		},
+		{
+			"Cedar Harbor - 7 Rooms (2025) [FLAC]", Episode, Music,
+			func(r Release) bool {
+				return r.Artist == "Cedar Harbor" && r.Title == "7 Rooms" && r.Year == 2025 &&
+					r.Series == 0 && r.Episode == 0
+			},
+		},
 		// a special of a show, with no episode number, is read as a film
 		{
 			"Show.Name.2023.Christmas.Special.720p.WEB.h264-GRP", Movie, Episode,
