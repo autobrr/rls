@@ -630,6 +630,18 @@ func (b *TagBuilder) build(tags []Tag, end int, h Hint) Release {
 	if Unknown < h.Type && h.Type <= Series {
 		r.Type = h.Type
 	}
+	// a number after ' - ' with no season is an absolute episode of a show
+	// ('Show - 08 [1080p]'), and in music the first word of the album
+	// ('Artist - 8-Tracks [2026]', 'Artist - 8 Tracks (2026) [FLAC]'). Only
+	// the caller can tell them apart, so the hint decides
+	if h.Type == Music && r.isAbsolute && r.Series == 0 {
+		for i := range r.tags {
+			if r.tags[i].Is(TagTypeSeries) && r.tags[i].v[1] == "" {
+				r.tags[i] = r.tags[i].As(TagTypeText, nil)
+			}
+		}
+		r.Episode, r.absolute, r.isAbsolute = 0, 0, false
+	}
 	// special
 	b.specialDate(r)
 	// unset tags
