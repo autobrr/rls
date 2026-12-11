@@ -1,8 +1,10 @@
 package rls
 
 import (
+	"fmt"
 	"iter"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -125,10 +127,25 @@ const (
 	EpPV
 )
 
+// epKindNames are the names of the kinds, in the order of the constants.
+var epKindNames = []string{"", "special", "ova", "op", "ed", "pv"}
+
 // String returns the name of the kind in lower case ('special', 'ova'), and
 // the empty string for EpRegular.
 func (k EpKind) String() string {
-	return nameOf(k, "", "special", "ova", "op", "ed", "pv")
+	return nameOf(k, epKindNames...)
+}
+
+// MarshalText writes the name of k, the empty string for EpRegular,
+// or decimal text for a value without a name.
+func (k EpKind) MarshalText() ([]byte, error) {
+	return enumText(k), nil
+}
+
+// UnmarshalText reads a case-insensitive name, the empty string for EpRegular,
+// or a decimal integer that fits in EpKind.
+func (k *EpKind) UnmarshalText(text []byte) error {
+	return readName(k, "episode kind", text, EpPV)
 }
 
 // Scheme is how a name numbers its episodes.
@@ -154,10 +171,25 @@ const (
 	SchemeDaily
 )
 
+// schemeNames are the names of the schemes, in the order of the constants.
+var schemeNames = []string{"", "seasoned", "absolute", "daily"}
+
 // String returns the name of the scheme in lower case ('seasoned'), and the
 // empty string for SchemeNone.
 func (s Scheme) String() string {
-	return nameOf(s, "", "seasoned", "absolute", "daily")
+	return nameOf(s, schemeNames...)
+}
+
+// MarshalText writes the name of s, the empty string for SchemeNone,
+// or decimal text for a value without a name.
+func (s Scheme) MarshalText() ([]byte, error) {
+	return enumText(s), nil
+}
+
+// UnmarshalText reads a case-insensitive name, the empty string for SchemeNone,
+// or a decimal integer that fits in Scheme.
+func (s *Scheme) UnmarshalText(text []byte) error {
+	return readName(s, "scheme", text, SchemeDaily)
 }
 
 // Shape is what a numbering covers: one episode, several, one season,
@@ -196,6 +228,36 @@ func nameOf[T ~uint8](v T, names ...string) string {
 		return names[v]
 	}
 	return ""
+}
+
+type textEnum interface {
+	~int | ~uint8
+	fmt.Stringer
+}
+
+// String gives the empty name for both zero and unnamed values. Only
+// zero can use it in a map key without losing another entry.
+func enumText[T textEnum](v T) []byte {
+	if name := v.String(); name != "" || v == 0 {
+		return []byte(name)
+	}
+	return strconv.AppendInt(nil, int64(v), 10)
+}
+
+func readName[T textEnum](v *T, kind string, text []byte, last T) error {
+	s := string(text)
+	for i := 0; i <= int(last); i++ {
+		if strings.EqualFold(s, T(i).String()) {
+			*v = T(i)
+			return nil
+		}
+	}
+	// Type spans int. The other enums must also fit in a byte.
+	if n, err := strconv.Atoi(s); err == nil && int(T(n)) == n {
+		*v = T(n)
+		return nil
+	}
+	return fmt.Errorf("rls: unknown %s %q", kind, text)
 }
 
 // Season returns the first season the name writes, which is the first of
