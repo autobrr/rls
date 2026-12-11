@@ -253,7 +253,7 @@ func TestAccuracyLabelled(t *testing.T) {
 // percentage: a change that loses one name has to lower its floor and say why,
 // and one that gains a name raises it.
 var sampleFloors = map[string]map[string]int{
-	"nyaa-400.json":       {"names": 330, "title": 347, "group": 391, "type": 310, "season": 398, "episode": 375},
+	"nyaa-400.json":       {"names": 331, "title": 348, "group": 391, "type": 310, "season": 398, "episode": 375},
 	"nyaa-blind-140.json": {"names": 26, "title": 61, "group": 122, "type": 45, "season": 134, "episode": 101},
 }
 
