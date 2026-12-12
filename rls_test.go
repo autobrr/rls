@@ -24,7 +24,7 @@ import (
 )
 
 func TestParseRelease(t *testing.T) {
-	p := NewTagParser(taginfo.All(groupInfos()), DefaultLexers()...)
+	p := newParserWith(taginfo.All(groupInfos()), defaultLexers()...)
 	m := make(map[string]bool)
 	for n, tt := range rlsTests(t) {
 		i, test := n, tt
@@ -39,20 +39,20 @@ func TestParseRelease(t *testing.T) {
 			}
 			m[test.s] = true
 			r := p.ParseRelease([]byte(test.s))
-			if test.s != "" && r.Tags() == nil {
+			if test.s != "" && r.tags == nil {
 				t.Fatalf("test %d %q expected tags, got nil", i, test.s)
 			}
 			if s, exp := fmt.Sprintf("%o", r), test.s; s != exp {
 				t.Errorf("test %d %q expected:\n  %q\ngot:\n  %q", i, test.s, exp, s)
 			}
 			var count int
-			for _, tag := range r.Tags() {
-				if tag.Is(TagTypeDate) {
+			for _, tag := range r.tags {
+				if tag.Is(tagTypeDate) {
 					count++
 				}
 			}
 			if count > 1 && r.Type != Magazine {
-				t.Fatalf("test %d %q has TagTypeDate count > 1: %d", i, test.s, count)
+				t.Fatalf("test %d %q has tagTypeDate count > 1: %d", i, test.s, count)
 			}
 			v := buildRls(r)
 			if !cmp.Equal(v, test.exp) {
@@ -539,13 +539,13 @@ func TestCompare(t *testing.T) {
 
 func TestFind(t *testing.T) {
 	f := genre()
-	tags := []Tag{
-		NewTag(TagTypeText, nil, []byte("a"), []byte("a")),
-		NewTag(TagTypeText, nil, []byte("b"), []byte("b")),
-		NewTag(TagTypeGenre, f, []byte("anime"), []byte("anime")),
-		NewTag(TagTypeText, nil, []byte("a"), []byte("a")),
-		NewTag(TagTypeGenre, f, []byte("horror"), []byte("horror")),
-		NewTag(TagTypeText, nil, []byte("c"), []byte("c")),
+	tags := []nameTag{
+		makeTag(tagTypeText, nil, []byte("a"), []byte("a")),
+		makeTag(tagTypeText, nil, []byte("b"), []byte("b")),
+		makeTag(tagTypeGenre, f, []byte("anime"), []byte("anime")),
+		makeTag(tagTypeText, nil, []byte("a"), []byte("a")),
+		makeTag(tagTypeGenre, f, []byte("horror"), []byte("horror")),
+		makeTag(tagTypeText, nil, []byte("c"), []byte("c")),
 	}
 	for i, test := range []struct {
 		f     string
@@ -553,7 +553,7 @@ func TestFind(t *testing.T) {
 		n     int
 		m     string
 		s     string
-		types []TagType
+		types []tagType
 	}{
 		{"", -1, 6, "%o", "a b anime a horror c", nil},
 		{"", -1, 6, "%s", "a b Anime a Horror c", nil},
@@ -564,30 +564,30 @@ func TestFind(t *testing.T) {
 		{"A", 1, 0, "%o", "", nil},
 		{"A", 1, 0, "%s", "", nil},
 
-		{"", -1, 4, "%s", "a b a c", []TagType{TagTypeText}}, // 8
-		{"b", -1, 1, "%s", "b", []TagType{TagTypeText}},
+		{"", -1, 4, "%s", "a b a c", []tagType{tagTypeText}}, // 8
+		{"b", -1, 1, "%s", "b", []tagType{tagTypeText}},
 
-		{"", -1, 2, "%o", "anime horror", []TagType{TagTypeGenre}}, // 10
-		{"", -1, 2, "%s", "Anime Horror", []TagType{TagTypeGenre}},
+		{"", -1, 2, "%o", "anime horror", []tagType{tagTypeGenre}}, // 10
+		{"", -1, 2, "%s", "Anime Horror", []tagType{tagTypeGenre}},
 
 		{"anime", -1, 1, "%o", "anime", nil}, // 12
 		{"ANIME", -1, 0, "%o", "", nil},
 		{"Anime", -1, 0, "%o", "", nil},
-		{"anime", -1, 1, "%o", "anime", []TagType{TagTypeGenre}},
-		{"ANIME", -1, 0, "%o", "", []TagType{TagTypeGenre}},
-		{"Anime", -1, 0, "%o", "", []TagType{TagTypeGenre}},
+		{"anime", -1, 1, "%o", "anime", []tagType{tagTypeGenre}},
+		{"ANIME", -1, 0, "%o", "", []tagType{tagTypeGenre}},
+		{"Anime", -1, 0, "%o", "", []tagType{tagTypeGenre}},
 
 		{"horror", -1, 1, "%s", "Horror", nil}, // 18
 		{"HORROR", -1, 1, "%s", "Horror", nil},
 		{"Horror", -1, 1, "%s", "Horror", nil},
-		{"horror", -1, 1, "%s", "Horror", []TagType{TagTypeGenre}},
-		{"HORROR", -1, 1, "%s", "Horror", []TagType{TagTypeGenre}},
-		{"Horror", -1, 1, "%s", "Horror", []TagType{TagTypeGenre}},
+		{"horror", -1, 1, "%s", "Horror", []tagType{tagTypeGenre}},
+		{"HORROR", -1, 1, "%s", "Horror", []tagType{tagTypeGenre}},
+		{"Horror", -1, 1, "%s", "Horror", []tagType{tagTypeGenre}},
 
 		{"(?i)^anime$", -1, 1, "%r", "Anime", nil}, // 24
 		{"(?i)^(anime|horror)$", -1, 2, "%r", "Anime Horror", nil},
 	} {
-		v, _ := Find(tags, test.f, test.count, rune(test.m[1]), test.types...)
+		v, _ := findTags(tags, test.f, test.count, rune(test.m[1]), test.types...)
 		if n := len(v); n != test.n {
 			t.Errorf("test %d expected %d, got: %d", i, test.n, n)
 		}
@@ -600,7 +600,7 @@ func TestFind(t *testing.T) {
 func TestTagInfo_find(t *testing.T) {
 	f := genre()
 	for i, test := range []string{"anime", "Anime", "ANIME", "ANiME"} {
-		tag := NewTag(TagTypeGenre, f, []byte(test), []byte(test))
+		tag := makeTag(tagTypeGenre, f, []byte(test), []byte(test))
 		info := tag.Info()
 		if info == nil {
 			t.Fatalf("test %d expected not nil", i)
@@ -680,13 +680,13 @@ func TestParseRoman(t *testing.T) {
 // TestTagInfo_placeholders checks that every tag info with a $1 ... $N in its
 // tag or title fills it from its own capture groups.
 func TestTagInfo_placeholders(t *testing.T) {
-	types := map[string]TagType{
-		"edition":    TagTypeEdition,
-		"language":   TagTypeLanguage,
-		"other":      TagTypeOther,
-		"resolution": TagTypeResolution,
-		"size":       TagTypeSize,
-		"source":     TagTypeSource,
+	types := map[string]tagType{
+		"edition":    tagTypeEdition,
+		"language":   tagTypeLanguage,
+		"other":      tagTypeOther,
+		"resolution": tagTypeResolution,
+		"size":       tagTypeSize,
+		"source":     tagTypeSource,
 	}
 	tests := map[string]struct {
 		s, tag, title string
@@ -717,7 +717,7 @@ func TestTagInfo_placeholders(t *testing.T) {
 			if tag, title := info.Expand(test.s); tag != test.tag || title != test.title {
 				t.Errorf("%s expected %q to expand to %q, %q, got: %q, %q", name, test.s, test.tag, test.title, tag, title)
 			}
-			tag := NewTag(types[typ], findFunc(infos...), []byte(test.s), []byte(test.s))
+			tag := makeTag(types[typ], findFunc(infos...), []byte(test.s), []byte(test.s))
 			if s := tag.Normalize(); s != test.tag {
 				t.Errorf("%s expected %q to normalize to %q, got: %q", name, test.s, test.tag, s)
 			}
@@ -1309,7 +1309,7 @@ func genre() taginfo.FindFunc {
 }
 
 // joinTags joins tags using a formatting string and a separator.
-func joinTags(tags []Tag, str, sep string) string {
+func joinTags(tags []nameTag, str, sep string) string {
 	var v []string
 	for _, tag := range tags {
 		v = append(v, fmt.Sprintf(str, tag))

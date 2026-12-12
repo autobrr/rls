@@ -72,10 +72,10 @@ type shape struct {
 
 // hard reports whether typ is a type that ends the head of a name when it
 // stands outside a bracket: what it claims is no word of a title there.
-func hard(typ TagType) bool {
+func hard(typ tagType) bool {
 	switch typ {
-	case TagTypeResolution, TagTypeSource, TagTypeCodec, TagTypeHDR, TagTypeBitDepth, TagTypeAudio,
-		TagTypeChannels, TagTypeContainer, TagTypeSize, TagTypeFrameRate, TagTypeDisc:
+	case tagTypeResolution, tagTypeSource, tagTypeCodec, tagTypeHDR, tagTypeBitDepth, tagTypeAudio,
+		tagTypeChannels, tagTypeContainer, tagTypeSize, tagTypeFrameRate, tagTypeDisc:
 		return true
 	}
 	return false
@@ -130,19 +130,19 @@ func videoExt(s string) bool {
 // bracket, one that sets its words apart with dots, which is a scene name
 // whatever opens it ('[TGx] Movie.Name.2019.1080p.x264-GRP'), and a record or
 // a book, which has no sign of a video ('Artist - Album (2019) [FLAC]').
-func (b *TagBuilder) shapeOf(tags []Tag, in []uint8, spans []span) (shape, bool) {
+func (b *tagBuilder) shapeOf(tags []nameTag, in []uint8, spans []span) (shape, bool) {
 	sh := shape{first: -1, head: len(tags), year: -1}
 	if len(spans) == 0 {
 		return sh, false
 	}
 	for _, tag := range tags {
 		switch tag.typ {
-		case TagTypeMeta:
+		case tagTypeMeta:
 			k, _ := tag.Meta()
 			sh.sum = sh.sum || k == "sum"
-		case TagTypeExt:
+		case tagTypeExt:
 			sh.ext = sh.ext || videoExt(tag.val(1))
-		case TagTypeResolution, TagTypeCodec, TagTypeBitDepth:
+		case tagTypeResolution, tagTypeCodec, tagTypeBitDepth:
 			sh.video = true
 		}
 	}
@@ -168,7 +168,7 @@ func (b *TagBuilder) shapeOf(tags []Tag, in []uint8, spans []span) (shape, bool)
 		if !spans[k].meta && strings.Trim(tags[open].v[1], " _[({)]}") != "" {
 			break
 		}
-		if end-1 < len(tags) && tags[end-1].Is(TagTypeDelim) && strings.HasPrefix(strings.TrimLeft(tags[end-1].v[1], ")]}"), "-") {
+		if end-1 < len(tags) && tags[end-1].Is(tagTypeDelim) && strings.HasPrefix(strings.TrimLeft(tags[end-1].v[1], ")]}"), "-") {
 			break
 		}
 		// who made the release, and in front of that a bracket that names
@@ -192,12 +192,12 @@ func (b *TagBuilder) shapeOf(tags []Tag, in []uint8, spans []span) (shape, bool)
 		// a number behind the bracket of words that follows the group is
 		// the episode of the title in that bracket ('[Group][Title] 02
 		// [720p]')
-		if tags[i].Is(TagTypeText) && !starred(tags[i]) &&
+		if tags[i].Is(tagTypeText) && !starred(tags[i]) &&
 			!(k >= g+2 && allDigits(tags[i].v[0], 4) && spans[g].role == roleGroup && spans[g+1].role == roleWords) {
 			sh.first = i
 			break
 		}
-		if !tags[i].Is(TagTypeDelim, TagTypeWhitespace, TagTypeText) {
+		if !tags[i].Is(tagTypeDelim, tagTypeWhitespace, tagTypeText) {
 			break
 		}
 	}
@@ -215,7 +215,7 @@ func (b *TagBuilder) shapeOf(tags []Tag, in []uint8, spans []span) (shape, bool)
 		}
 		sh.boxed = true
 		for i := spans[title].open; i < spans[title].end; i++ {
-			if tags[i].Is(TagTypeText) {
+			if tags[i].Is(tagTypeText) {
 				sh.first = i
 				break
 			}
@@ -226,7 +226,7 @@ func (b *TagBuilder) shapeOf(tags []Tag, in []uint8, spans []span) (shape, bool)
 	}
 	var spaces, dots int
 	for i := sh.first; i < len(tags) && (in[i] == bracketNone || sh.boxed) && !hard(tags[i].typ); i++ {
-		if !tags[i].Is(TagTypeDelim) {
+		if !tags[i].Is(tagTypeDelim) {
 			continue
 		}
 		if d := tags[i].v[1]; d == "." {
@@ -258,15 +258,15 @@ func (b *TagBuilder) shapeOf(tags []Tag, in []uint8, spans []span) (shape, bool)
 			}
 			continue
 		}
-		if hard(tags[i].typ) || tags[i].Is(TagTypeGroup) {
+		if hard(tags[i].typ) || tags[i].Is(tagTypeGroup) {
 			sh.head = i
 			break
 		}
 	}
 	// the year that ends the title. A title in a bracket of its own ends
 	// with its bracket
-	for i := sh.first + 1; i < sh.head && !sh.boxed && !tags[i].Is(TagTypeSeries); i++ {
-		if !tags[i].Is(TagTypeDate) {
+	for i := sh.first + 1; i < sh.head && !sh.boxed && !tags[i].Is(tagTypeSeries); i++ {
+		if !tags[i].Is(tagTypeDate) {
 			continue
 		}
 		if _, month, _ := tags[i].Date(); month == 0 && tags[i].yearEnd() == 0 {
@@ -287,14 +287,14 @@ func (b *TagBuilder) shapeOf(tags []Tag, in []uint8, spans []span) (shape, bool)
 // SUB]'). A known group is a group whatever else its name spells. Any other
 // word names a maker: one of quality that the vocabulary does not hold
 // ('[HD]'), and two tags written as one word ('[AAC2.0]').
-func (b *TagBuilder) nameless(tags []Tag, s span) bool {
+func (b *tagBuilder) nameless(tags []nameTag, s span) bool {
 	word := ""
 	switch {
 	case s.meta:
 		_, word = tags[s.open].Meta()
 	case s.words == 1:
 		for i := s.open; i < s.end; i++ {
-			if tags[i].Is(TagTypeText) {
+			if tags[i].Is(tagTypeText) {
 				word = tags[i].v[0]
 				break
 			}
@@ -327,7 +327,7 @@ func (b *TagBuilder) nameless(tags []Tag, s span) bool {
 // a bit depth, a size and so on ('BluRay', 'x265', 'PL', 'Uncut', '700MB',
 // 'MULTi5'). A row with spellings is asked by them, and a row that only its
 // regexp confirms by that, unless it takes any run of letters, see lettered.
-func (b *TagBuilder) tagged(s string) bool {
+func (b *tagBuilder) tagged(s string) bool {
 	var key [48]byte
 	if s == "" || len(s) > len(key) {
 		return false
@@ -429,9 +429,9 @@ func category(word string) bool {
 // gap reports whether nothing but delimiters and whitespace stand in
 // tags[from:to], and a word between stars, which says when the show airs
 // ('【Group】★07月新番★[Title][03]').
-func gap(tags []Tag, from, to int) bool {
+func gap(tags []nameTag, from, to int) bool {
 	for i := from; i < to; i++ {
-		if !tags[i].Is(TagTypeDelim, TagTypeWhitespace) && !starred(tags[i]) {
+		if !tags[i].Is(tagTypeDelim, tagTypeWhitespace) && !starred(tags[i]) {
 			return false
 		}
 	}
@@ -443,8 +443,8 @@ const star = "★"
 
 // starred reports whether tag is a word between stars, or a star alone
 // ('【Group】★【Title】[24]').
-func starred(tag Tag) bool {
-	return tag.typ == TagTypeText && (tag.v[0] == star || len(tag.v[0]) > 2*len(star) && strings.HasPrefix(tag.v[0], star) && strings.HasSuffix(tag.v[0], star))
+func starred(tag nameTag) bool {
+	return tag.typ == tagTypeText && (tag.v[0] == star || len(tag.v[0]) > 2*len(star) && strings.HasPrefix(tag.v[0], star) && strings.HasSuffix(tag.v[0], star))
 }
 
 // decimals reads a channel layout between two words as a number with a
@@ -454,18 +454,18 @@ func starred(tag Tag) bool {
 // audio tag is looked at, and the word behind may be the next such number.
 // It reports whether there is one, and makes each a text only when told to
 // write.
-func decimals(tags []Tag, write bool) (found bool) {
-	for i := 2; i+2 < len(tags) && !tags[i].Is(TagTypeResolution, TagTypeSource, TagTypeCodec, TagTypeAudio); i++ {
-		if !tags[i].Is(TagTypeChannels) || !tags[i-1].Is(TagTypeDelim) || !tags[i+1].Is(TagTypeDelim) {
+func decimals(tags []nameTag, write bool) (found bool) {
+	for i := 2; i+2 < len(tags) && !tags[i].Is(tagTypeResolution, tagTypeSource, tagTypeCodec, tagTypeAudio); i++ {
+		if !tags[i].Is(tagTypeChannels) || !tags[i-1].Is(tagTypeDelim) || !tags[i+1].Is(tagTypeDelim) {
 			continue
 		}
 		before, after := tags[i-1].v[1], tags[i+1].v[1]
-		if (tags[i-2].Is(TagTypeText) && strings.Trim(before, " _") == "" || tags[i-2].Was(TagTypeChannels) && before == "+") &&
-			(tags[i+2].Is(TagTypeText) && strings.Trim(after, " _") == "" || tags[i+2].Is(TagTypeChannels) && after == "+") {
+		if (tags[i-2].Is(tagTypeText) && strings.Trim(before, " _") == "" || tags[i-2].Was(tagTypeChannels) && before == "+") &&
+			(tags[i+2].Is(tagTypeText) && strings.Trim(after, " _") == "" || tags[i+2].Is(tagTypeChannels) && after == "+") {
 			if !write {
 				return true
 			}
-			tags[i], found = tags[i].As(TagTypeText, nil), true
+			tags[i], found = tags[i].As(tagTypeText, nil), true
 		}
 	}
 	return found
@@ -497,12 +497,12 @@ func squared(s string) bool {
 // No other such bracket is read. One around the title stays on the words of
 // the title ('【Golden', 'Time】'), where trimTitle takes it off, and one
 // inside a title is a part of it ('JUR-274【破壊版】').
-func leadSquare(tags []Tag) ([]Tag, bool) {
+func leadSquare(tags []nameTag) ([]nameTag, bool) {
 	i := 0
-	for i < len(tags) && tags[i].typ == TagTypeWhitespace {
+	for i < len(tags) && tags[i].typ == tagTypeWhitespace {
 		i++
 	}
-	if i == len(tags) || tags[i].typ != TagTypeText || len(tags[i].v) < 2 {
+	if i == len(tags) || tags[i].typ != tagTypeText || len(tags[i].v) < 2 {
 		return nil, false
 	}
 	s := tags[i].v[0]
@@ -515,10 +515,10 @@ func leadSquare(tags []Tag) ([]Tag, bool) {
 	if end <= n || strings.ContainsAny(s[n:end], squareOpen+squareClose) || utf8.RuneCountInString(s[n:end]) > 32 {
 		return nil, false
 	}
-	text := func(s string) Tag { return Tag{typ: TagTypeText, v: []string{s, s}} }
-	out := make([]Tag, 0, len(tags)+2)
+	text := func(s string) nameTag { return nameTag{typ: tagTypeText, v: []string{s, s}} }
+	out := make([]nameTag, 0, len(tags)+2)
 	out = append(out, tags[:i]...)
-	out = append(out, Tag{typ: TagTypeMeta, v: []string{s[:end+n], "site", s[n:end]}})
+	out = append(out, nameTag{typ: tagTypeMeta, v: []string{s[:end+n], "site", s[n:end]}})
 	rest := s[end+n:]
 	if strings.HasPrefix(rest, star) {
 		cut := len(star)
@@ -543,10 +543,10 @@ func leadSquare(tags []Tag) ([]Tag, bool) {
 // and the batch mark between them, the way the lexers give any other
 // bracket, and the place of the tag. The tags it is given are left as they
 // are. The bracket that opens a name is left to nameless.
-func batchSite(tags []Tag) ([]Tag, int, bool) {
+func batchSite(tags []nameTag) ([]nameTag, int, bool) {
 	at := -1
 	for i := 1; i < len(tags) && at == -1; i++ {
-		if tags[i].typ != TagTypeMeta {
+		if tags[i].typ != tagTypeMeta {
 			continue
 		}
 		if k, v := tags[i].Meta(); k == "site" && strings.EqualFold(v, "batch") && tags[i].v[0] == "["+v+"]" {
@@ -556,19 +556,19 @@ func batchSite(tags []Tag) ([]Tag, int, bool) {
 	if at == -1 {
 		return nil, -1, false
 	}
-	delim := func(d string) Tag { return Tag{typ: TagTypeDelim, v: []string{d, d}} }
-	out := make([]Tag, 0, len(tags)+2)
+	delim := func(d string) nameTag { return nameTag{typ: tagTypeDelim, v: []string{d, d}} }
+	out := make([]nameTag, 0, len(tags)+2)
 	// the bracket opens in the delimiter in front of it and closes in the
 	// one behind it, as one delimiter stands between two tags
-	if out = append(out, tags[:at]...); out[at-1].typ == TagTypeDelim {
+	if out = append(out, tags[:at]...); out[at-1].typ == tagTypeDelim {
 		out[at-1] = delim(out[at-1].v[0] + "[")
 	} else {
 		out = append(out, delim("["))
 	}
 	word := tags[at].v[0]
-	out = append(out, Tag{typ: tagTypeUnit, v: []string{word[1 : len(word)-1], unitBatch}, was: TagTypeMeta ^ wasBit})
+	out = append(out, nameTag{typ: tagTypeUnit, v: []string{word[1 : len(word)-1], unitBatch}, was: tagTypeMeta ^ wasBit})
 	rest := tags[at+1:]
-	if len(rest) != 0 && rest[0].typ == TagTypeDelim {
+	if len(rest) != 0 && rest[0].typ == tagTypeDelim {
 		out, rest = append(out, delim("]"+rest[0].v[0])), rest[1:]
 	} else {
 		out = append(out, delim("]"))
@@ -591,7 +591,7 @@ var stageRooms = sync.Pool{New: func() any { return &stageRoom{spans: make([]spa
 // brackets of the name and its shape, lets the owner of the group read the
 // group from them, reads the units and the numbers of the head, and keeps
 // for the title where it starts.
-func (b *TagBuilder) structure(r *Release) {
+func (b *tagBuilder) structure(r *Release) {
 	r.first = -1
 	var bracketed bool
 	for i, tag := range r.tags {
@@ -601,11 +601,11 @@ func (b *TagBuilder) structure(r *Release) {
 			return
 		}
 		switch tag.typ {
-		case TagTypeMeta:
+		case tagTypeMeta:
 			bracketed = true
-		case TagTypeDelim:
+		case tagTypeDelim:
 			bracketed = bracketed || strings.ContainsAny(tag.v[0], "([{")
-		case TagTypeText:
+		case tagTypeText:
 			// the group in the square brackets of CJK text, which only
 			// the first word of a name is read for
 			bracketed = bracketed || i < 2 && squared(tag.v[0])
@@ -621,7 +621,7 @@ func (b *TagBuilder) structure(r *Release) {
 
 // shape is the structure stage for a name with a bracket. buf and sbuf are
 // the room for its brackets, which it returns as it grew.
-func (b *TagBuilder) shape(r *Release, buf []uint8, sbuf []span) ([]uint8, []span) {
+func (b *tagBuilder) shape(r *Release, buf []uint8, sbuf []span) ([]uint8, []span) {
 	// what the name was given as, for a name the stage does not read
 	tags, end, from := r.tags, r.end, r.groupFrom
 	// own is whether the tags of r are a copy that the stage may write to
@@ -670,7 +670,7 @@ func (b *TagBuilder) shape(r *Release, buf []uint8, sbuf []span) ([]uint8, []spa
 	st := stage{tags: r.tags, in: in, spans: spans, sh: sh, over: len(r.tags)}
 	st.repairs()
 	for i := sh.first + 1; i < sh.head; i++ {
-		if r.tags[i].Is(TagTypeDate, TagTypeSeries) {
+		if r.tags[i].Is(tagTypeDate, tagTypeSeries) {
 			st.over = i
 			break
 		}
@@ -682,7 +682,7 @@ func (b *TagBuilder) shape(r *Release, buf []uint8, sbuf []span) ([]uint8, []spa
 	// the name of a season in a bracket of its own says the release is that
 	// season, when the name numbers no extra and is no one file ('Title (The
 	// Final Season) - Part 1 (BD 1920x1080)')
-	pack := st.pack || st.season && !sh.sum && !slices.ContainsFunc(r.tags, func(tag Tag) bool {
+	pack := st.pack || st.season && !sh.sum && !slices.ContainsFunc(r.tags, func(tag nameTag) bool {
 		_, extra := epKind(tag.val(1))
 		return tag.typ == tagTypeUnit && extra && len(tag.v) > 2
 	})
@@ -693,9 +693,9 @@ func (b *TagBuilder) shape(r *Release, buf []uint8, sbuf []span) ([]uint8, []spa
 // firstTitle reads the title that starts at tags[start]. It returns the
 // title and the number of tags it covers, as title does, and sets Alt when
 // the name gives more than one.
-func (b *TagBuilder) firstTitle(r *Release, start int) (string, int) {
+func (b *tagBuilder) firstTitle(r *Release, start int) (string, int) {
 	if !r.shaped {
-		return b.title(r.tags[start:], r.path, TagTypeText)
+		return b.title(r.tags[start:], r.path, tagTypeText)
 	}
 	return b.titleParts(r, start)
 }
@@ -730,19 +730,19 @@ func (b *TagBuilder) firstTitle(r *Release, start int) (string, int) {
 // writes it too or names its season, which the number then writes again
 // ('Machikado Mazoku: 2-choume | The Demon Girl Next Door 2', '怕痛的我 第二季
 // / Itai no wa Iya 2').
-func (b *TagBuilder) titleParts(r *Release, start int) (string, int) {
+func (b *tagBuilder) titleParts(r *Release, start int) (string, int) {
 	tags := r.tags
 	var pbuf [4]string
 	parts := pbuf[:0]
 	var cur strings.Builder
-	text := func(i int) bool { return i < len(tags) && tags[i].typ == TagTypeText }
+	text := func(i int) bool { return i < len(tags) && tags[i].typ == tagTypeText }
 	// seasoned is whether a season ended one of the titles, and bracketed
 	// whether one of them stands in a bracket
 	var seasoned, bracketed bool
 	i := start
 loop:
 	for i < len(tags) {
-		s, n := b.titleOf(tags[i:], r.path, true, TagTypeText)
+		s, n := b.titleOf(tags[i:], r.path, true, tagTypeText)
 		if n == 0 {
 			break
 		}
@@ -752,14 +752,14 @@ loop:
 			break
 		}
 		// a season ends a title, and a slash behind it starts the next
-		if j := i + 1; tags[i].Is(TagTypeSeries) && !tags[i].wroteEpisode() && j < len(tags) && tags[j].Is(TagTypeDelim) &&
+		if j := i + 1; tags[i].Is(tagTypeSeries) && !tags[i].wroteEpisode() && j < len(tags) && tags[j].Is(tagTypeDelim) &&
 			strings.Trim(tags[j].v[1], " _") == "/" && text(j+1) && (!r.path || spaced(tags[j].v[1])) {
 			parts, seasoned = append(parts, cur.String()), true
 			cur.Reset()
 			i = j + 1
 			continue
 		}
-		if !tags[i].Is(TagTypeDelim) || i+1 >= len(tags) {
+		if !tags[i].Is(tagTypeDelim) || i+1 >= len(tags) {
 			break
 		}
 		d := tags[i].v[1]
@@ -793,9 +793,9 @@ loop:
 			if !row && strings.Trim(d[:len(d)-1], " _") != "" || !strings.ContainsFunc(cur.String(), unicode.IsLetter) {
 				break loop
 			}
-			inner, m := b.titleOf(tags[i+1:], r.path, true, TagTypeText)
+			inner, m := b.titleOf(tags[i+1:], r.path, true, tagTypeText)
 			j := i + 1 + m
-			if m == 0 || j >= len(tags) || !tags[j].Is(TagTypeDelim) || inner == "" || strings.Trim(inner, "0123456789-") == "" {
+			if m == 0 || j >= len(tags) || !tags[j].Is(tagTypeDelim) || inner == "" || strings.Trim(inner, "0123456789-") == "" {
 				break loop
 			}
 			e := tags[j].v[1]
@@ -837,7 +837,7 @@ loop:
 				case afterTitle(first) && !row:
 					// a note on what the release holds ('(Collection of 8)')
 					break loop
-				case row && slices.ContainsFunc(tags[i+1:j], func(tag Tag) bool { return tag.Is(TagTypeDelim) && strings.Contains(tag.v[1], "+") }):
+				case row && slices.ContainsFunc(tags[i+1:j], func(tag nameTag) bool { return tag.Is(tagTypeDelim) && strings.Contains(tag.v[1], "+") }):
 					// a list of what the release holds ('[正片+特典映像]')
 					break loop
 				case other && ((m > 1 || row || inner[0] >= 0x80) && titleLike(inner) || m == 1 && len(inner) >= 4 && !isChecksum(inner) && wordStart(inner) && strings.ToUpper(inner) != inner):
@@ -848,7 +848,7 @@ loop:
 					parts = append(parts, cur.String())
 					cur.Reset()
 					for k := i + 1; k < j; k++ {
-						if tags[k].Is(TagTypeText) {
+						if tags[k].Is(tagTypeText) {
 							r.unused = append(r.unused, k)
 						}
 					}
@@ -906,7 +906,7 @@ loop:
 		}
 	}
 	if len(titles) == 0 {
-		return b.title(tags[start:], r.path, TagTypeText)
+		return b.title(tags[start:], r.path, tagTypeText)
 	}
 	// the number of a sequel that ends the last title is the number of them
 	// all
@@ -935,13 +935,13 @@ loop:
 	}
 	if k := i; k < len(tags) {
 		// what stands behind the titles
-		for k < len(tags)-1 && tags[k].Is(TagTypeDelim) {
+		for k < len(tags)-1 && tags[k].Is(tagTypeDelim) {
 			k++
 		}
 		// a title written twice, of which a lexer took the last word the
 		// second time: 'Mix' in '[NC-Raws] D4DJ All Mix / D4DJ All Mix -
 		// 03', the one show that has it
-		if last := len(titles) - 1; last > 0 && !tags[k].Is(TagTypeDelim) && slices.ContainsFunc(titles[:last], func(t string) bool {
+		if last := len(titles) - 1; last > 0 && !tags[k].Is(tagTypeDelim) && slices.ContainsFunc(titles[:last], func(t string) bool {
 			return strings.EqualFold(t, titles[last]+" "+tags[k].v[0])
 		}) {
 			titles = titles[:last]
@@ -953,7 +953,7 @@ loop:
 			// the unit ('Title+OVA'), and is a part of the title with a
 			// space behind it ('Strange+ Complete Series')
 			joiners := " :;,~-–—"
-			if k > 0 && tags[k-1].Is(TagTypeDelim) && strings.ContainsAny(tags[k-1].v[1][len(tags[k-1].v[1])-1:], "+&/") {
+			if k > 0 && tags[k-1].Is(tagTypeDelim) && strings.ContainsAny(tags[k-1].v[1][len(tags[k-1].v[1])-1:], "+&/") {
 				joiners += "+&/"
 			}
 			if t := strings.TrimRight(titles[last], joiners); t != "" {
@@ -1289,7 +1289,7 @@ func trimTitle(s string) string {
 // title of the release ends. It sets Subtitle and returns the position
 // behind it, or pos when the name has no such title: a bracket behind the
 // word holds tags or another name.
-func (b *TagBuilder) unitTitle(r *Release, pos int) int {
+func (b *tagBuilder) unitTitle(r *Release, pos int) int {
 	if !r.shaped || r.Subtitle != "" {
 		return pos
 	}
@@ -1299,24 +1299,24 @@ func (b *TagBuilder) unitTitle(r *Release, pos int) int {
 		case tag.typ == tagTypeUnit:
 			units = true
 			continue
-		case tag.Is(TagTypeVersion):
+		case tag.Is(tagTypeVersion):
 			continue
 		// the year between the title and the word, in parentheses or not
 		// ('Title 2023 Special 1 The Star Beast')
-		case tag.Is(TagTypeDate) && !units:
+		case tag.Is(tagTypeDate) && !units:
 			continue
-		case tag.Is(TagTypeDelim) && !units && strings.Trim(tag.v[1], " _()") == "" &&
-			(i+1 < len(r.tags) && r.tags[i+1].Is(TagTypeDate) || i > 0 && r.tags[i-1].Is(TagTypeDate)):
+		case tag.Is(tagTypeDelim) && !units && strings.Trim(tag.v[1], " _()") == "" &&
+			(i+1 < len(r.tags) && r.tags[i+1].Is(tagTypeDate) || i > 0 && r.tags[i-1].Is(tagTypeDate)):
 			continue
-		case tag.Is(TagTypeDelim) && !strings.ContainsAny(tag.v[1], "()[]{}+&|/"):
+		case tag.Is(tagTypeDelim) && !strings.ContainsAny(tag.v[1], "()[]{}+&|/"):
 			continue
 		}
 		break
 	}
-	if !units || i >= len(r.tags) || !r.tags[i].Is(TagTypeText) {
+	if !units || i >= len(r.tags) || !r.tags[i].Is(tagTypeText) {
 		return pos
 	}
-	s, n := b.titleOf(r.tags[i:], r.path, true, TagTypeText)
+	s, n := b.titleOf(r.tags[i:], r.path, true, tagTypeText)
 	if !strings.ContainsFunc(s, unicode.IsLetter) {
 		return pos
 	}
@@ -1328,12 +1328,12 @@ func (b *TagBuilder) unitTitle(r *Release, pos int) int {
 // unused, and returns where the title starts: a bracket of words between the
 // group and the title names another group or says something of the release
 // ('[Group] [Vivid] Title', '[Group]_[m.3.3.w]_Title').
-func (b *TagBuilder) skipped(r *Release, pos int) int {
-	if !r.shaped || r.first <= pos || r.first >= len(r.tags) || !r.tags[r.first].Is(TagTypeText) {
+func (b *tagBuilder) skipped(r *Release, pos int) int {
+	if !r.shaped || r.first <= pos || r.first >= len(r.tags) || !r.tags[r.first].Is(tagTypeText) {
 		return pos
 	}
 	for i := pos; i < r.first; i++ {
-		if r.tags[i].Is(TagTypeText) {
+		if r.tags[i].Is(tagTypeText) {
 			r.unused = append(r.unused, i)
 		}
 	}
@@ -1393,10 +1393,10 @@ func counts(s string) bool {
 // or the name of what a pack holds.
 //
 // It is declared with no type of its own so that stringer leaves it out: it
-// is no part of the exported tag types. Tag.Format prints it as 'Unit', with
+// is no tag type a lexer makes. nameTag.Format prints it as 'Unit', with
 // the kind and the value, ie '<Unit:ova 02>', '<Unit:special 01 - 03>',
 // '<Unit:volume 06>', '<Unit:contents Complete Series>' and '<Unit:batch>'.
-const tagTypeUnit = TagTypeFrameRate + 1
+const tagTypeUnit = tagTypeFrameRate + 1
 
 // The kinds of a unit tag.
 const (
@@ -1421,16 +1421,16 @@ const (
 )
 
 // unit returns tag as a unit tag of the kind with the values.
-func unit(tag Tag, kind string, vals ...string) Tag {
+func unit(tag nameTag, kind string, vals ...string) nameTag {
 	v := make([]string, 0, 2+len(vals))
 	v = append(append(v, tag.v[0], kind), vals...)
-	return Tag{typ: tagTypeUnit, v: v, was: tag.typ ^ wasBit, prevf: tag.f}
+	return nameTag{typ: tagTypeUnit, v: v, was: tag.typ ^ wasBit, prevf: tag.f}
 }
 
 // episode returns tag as the series tag of one episode written with no
 // season.
-func episode(tag Tag, num string) Tag {
-	return Tag{typ: TagTypeSeries, v: []string{tag.v[0], "", num}, was: tag.typ ^ wasBit, prevf: tag.f}
+func episode(tag nameTag, num string) nameTag {
+	return nameTag{typ: tagTypeSeries, v: []string{tag.v[0], "", num}, was: tag.typ ^ wasBit, prevf: tag.f}
 }
 
 // epKind returns the kind of episode a unit of the kind is, and whether it
@@ -1581,13 +1581,13 @@ func fused(s string) (m marker, num, next string, ok bool) {
 
 // plain reports whether tag is a delimiter of spaces, underscores and dots
 // alone.
-func plain(tag Tag) bool {
-	return tag.typ == TagTypeDelim && strings.Trim(tag.v[1], " _.") == ""
+func plain(tag nameTag) bool {
+	return tag.typ == tagTypeDelim && strings.Trim(tag.v[1], " _.") == ""
 }
 
 // stage is what the steps of the structure stage share.
 type stage struct {
-	tags []Tag
+	tags []nameTag
 	// in is the kind of bracket each tag stands in, and spans the brackets,
 	// see brackets.
 	in    []uint8
@@ -1608,7 +1608,7 @@ type stage struct {
 // merge is a run of tags to join into one tag.
 type merge struct {
 	from, to int
-	typ      TagType
+	typ      tagType
 	// vals are the values of the tag behind its text.
 	vals []string
 }
@@ -1617,7 +1617,7 @@ type merge struct {
 // no delimiter, inside [from, to), or -1.
 func (st *stage) prev(i, from int) int {
 	for i--; i >= from; i-- {
-		if st.tags[i].typ != TagTypeDelim && st.tags[i].typ != TagTypeWhitespace {
+		if st.tags[i].typ != tagTypeDelim && st.tags[i].typ != tagTypeWhitespace {
 			return i
 		}
 	}
@@ -1626,7 +1626,7 @@ func (st *stage) prev(i, from int) int {
 
 func (st *stage) next(i, to int) int {
 	for i++; i < to; i++ {
-		if st.tags[i].typ != TagTypeDelim && st.tags[i].typ != TagTypeWhitespace {
+		if st.tags[i].typ != tagTypeDelim && st.tags[i].typ != tagTypeWhitespace {
 			return i
 		}
 	}
@@ -1656,9 +1656,9 @@ func (st *stage) word(i int) bool {
 		return false
 	}
 	switch tag := st.tags[i]; tag.typ {
-	case TagTypeText:
+	case tagTypeText:
 		return !allDigits(tag.v[0], 4)
-	case TagTypeLanguage, TagTypeOther, TagTypeCut, TagTypeEdition, TagTypeCollection, TagTypeRegion, TagTypeGenre, TagTypePlatform, TagTypeArch:
+	case tagTypeLanguage, tagTypeOther, tagTypeCut, tagTypeEdition, tagTypeCollection, tagTypeRegion, tagTypeGenre, tagTypePlatform, tagTypeArch:
 		return true
 	}
 	return false
@@ -1666,14 +1666,14 @@ func (st *stage) word(i int) bool {
 
 // bare reports whether tag is one episode that a lexer read from a bare
 // number ('- 06').
-func bare(tag Tag) bool {
-	return tag.typ == TagTypeSeries && len(tag.v) == 3 && tag.v[1] == "" && tag.v[2] != "" && tag.v[0] != "" && tag.v[0][0] >= '0' && tag.v[0][0] <= '9'
+func bare(tag nameTag) bool {
+	return tag.typ == tagTypeSeries && len(tag.v) == 3 && tag.v[1] == "" && tag.v[2] != "" && tag.v[0] != "" && tag.v[0][0] >= '0' && tag.v[0][0] <= '9'
 }
 
 // ranged reports whether tag is a range of bare numbers that a lexer read
 // ('01-12', '01 ~ 12'), and returns its two ends.
-func ranged(tag Tag) (string, string, bool) {
-	if tag.typ != TagTypeSeries || len(tag.v) != 6 || tag.v[1] != "" || tag.v[2] != "" || tag.v[4] != "-" {
+func ranged(tag nameTag) (string, string, bool) {
+	if tag.typ != tagTypeSeries || len(tag.v) != 6 || tag.v[1] != "" || tag.v[2] != "" || tag.v[4] != "-" {
 		return "", "", false
 	}
 	return tag.v[3], tag.v[5], true
@@ -1694,9 +1694,9 @@ func (st *stage) repairs() {
 		tag := tags[i]
 		var mark bool
 		switch tag.typ {
-		case TagTypeSource:
+		case tagTypeSource:
 			mark = strings.EqualFold(tag.v[0], "ep")
-		case TagTypeText:
+		case tagTypeText:
 			mark = strings.EqualFold(tag.v[0], "episodes") || strings.EqualFold(tag.v[0], "eps")
 			// an episode or a season written with its counter, in the head
 			if num, season, ok := counter(tag.v[0]); ok && i > st.sh.first && i < st.sh.head {
@@ -1705,19 +1705,19 @@ func (st *stage) repairs() {
 				}
 			}
 		}
-		if !mark || i+2 >= len(tags) || !plain(tags[i+1]) || !tags[i+2].Is(TagTypeText) || !allDigits(tags[i+2].v[0], 4) {
+		if !mark || i+2 >= len(tags) || !plain(tags[i+1]) || !tags[i+2].Is(tagTypeText) || !allDigits(tags[i+2].v[0], 4) {
 			continue
 		}
 		first := tags[i+2].v[0]
 		tags[i] = unit(tag, unitNote)
 		// the end of a range, which the episode lexer read behind its hyphen
-		if k := i + 4; k < len(tags) && tags[i+3].Is(TagTypeDelim) && strings.Trim(tags[i+3].v[1], " _") == "-" {
+		if k := i + 4; k < len(tags) && tags[i+3].Is(tagTypeDelim) && strings.Trim(tags[i+3].v[1], " _") == "-" {
 			last := tags[k].v[0]
 			if bare(tags[k]) {
 				last = tags[k].v[2]
 			}
-			if (tags[k].Is(TagTypeText) || bare(tags[k])) && allDigits(last, 4) && atoi(first) < atoi(last) {
-				st.merges = append(st.merges, merge{i + 2, k + 1, TagTypeSeries, []string{"", "", first, "-", last}})
+			if (tags[k].Is(tagTypeText) || bare(tags[k])) && allDigits(last, 4) && atoi(first) < atoi(last) {
+				st.merges = append(st.merges, merge{i + 2, k + 1, tagTypeSeries, []string{"", "", first, "-", last}})
 				i = k
 				continue
 			}
@@ -1805,7 +1805,7 @@ func isDash(s string) bool {
 func (st *stage) holds(i int) (string, bool) {
 	tag := st.tags[i]
 	switch tag.typ {
-	case TagTypeText:
+	case tagTypeText:
 		if m, ok := markerOf(tag.v[0]); ok && m.holds != "" {
 			return m.holds, true
 		}
@@ -1815,12 +1815,12 @@ func (st *stage) holds(i int) (string, bool) {
 		case strings.EqualFold(tag.v[0], "batch"):
 			return unitBatch, true
 		}
-	case TagTypeOther:
+	case tagTypeOther:
 		if strings.EqualFold(tag.v[0], "complete") {
 			return "Complete Series", true
 		}
 		return "OST", strings.EqualFold(tag.v[0], "ost")
-	case TagTypeSource, TagTypeAudio, TagTypeGenre:
+	case tagTypeSource, tagTypeAudio, tagTypeGenre:
 		// a soundtrack in a list is one of the things the pack holds, and
 		// not the format of a record. So is 'SP', which the source lexer
 		// reads as the format of a single
@@ -1880,10 +1880,10 @@ func (st *stage) contents() {
 		named, only := false, true
 		for i := sp.open; i < sp.end; i++ {
 			switch w := tags[i].v[0]; {
-			case tags[i].typ == TagTypeDelim:
+			case tags[i].typ == tagTypeDelim:
 				plus += strings.Count(tags[i].v[1], "+")
-			case tags[i].typ == TagTypeWhitespace:
-			case tags[i].typ != TagTypeText:
+			case tags[i].typ == tagTypeWhitespace:
+			case tags[i].typ != tagTypeText:
 				only = false
 			case strings.EqualFold(w, "season"):
 				named = true
@@ -1893,8 +1893,8 @@ func (st *stage) contents() {
 		}
 		st.season = st.season || named && only
 		for i := sp.open + 1; plus >= 2 && i < sp.end; i++ {
-			if p := i - 2; tags[i].Is(TagTypeSeries) && !tags[i].wroteEpisode() && p >= sp.open && tags[p].Is(TagTypeText) && plain(tags[i-1]) {
-				tags[i] = tags[i].As(TagTypeText, nil)
+			if p := i - 2; tags[i].Is(tagTypeSeries) && !tags[i].wroteEpisode() && p >= sp.open && tags[p].Is(tagTypeText) && plain(tags[i-1]) {
+				tags[i] = tags[i].As(tagTypeText, nil)
 			}
 		}
 	}
@@ -1906,15 +1906,15 @@ func (st *stage) contents() {
 			continue
 		}
 		// a season in a list holds the plus behind it ('Season 01+02+OST')
-		plus := tag.typ == TagTypeDelim && strings.LastIndexByte(tag.v[1], '+') > strings.LastIndexAny(tag.v[1], "[](){}") ||
-			tag.typ == TagTypeSeries && strings.HasSuffix(strings.TrimRight(tag.v[0], " _"), "+")
+		plus := tag.typ == tagTypeDelim && strings.LastIndexByte(tag.v[1], '+') > strings.LastIndexAny(tag.v[1], "[](){}") ||
+			tag.typ == tagTypeSeries && strings.HasSuffix(strings.TrimRight(tag.v[0], " _"), "+")
 		if plus {
 			j := st.next(i, len(tags))
 			if j == -1 {
 				break
 			}
 			name, ok := st.holds(j)
-			if _, _, _, isFused := fused(tags[j].val(0)); !ok && !(tags[j].Is(TagTypeText) && isFused) {
+			if _, _, _, isFused := fused(tags[j].val(0)); !ok && !(tags[j].Is(tagTypeText) && isFused) {
 				continue
 			}
 			// what stands in front of the first plus
@@ -1953,11 +1953,11 @@ func (st *stage) contents() {
 			i = j
 			continue
 		}
-		if tag.typ != TagTypeText && tag.typ != TagTypeOther {
+		if tag.typ != tagTypeText && tag.typ != tagTypeOther {
 			continue
 		}
 		switch inside := st.in[i] != bracketNone; {
-		case tag.typ == TagTypeText && strings.EqualFold(tag.v[0], "batch"):
+		case tag.typ == tagTypeText && strings.EqualFold(tag.v[0], "batch"):
 			p, n := st.prev(i, sh.first), st.next(i, len(tags))
 			if !inside && !(i < sh.head && (n == -1 || n >= sh.head || st.in[n] != bracketNone) && p != -1) {
 				continue
@@ -1969,7 +1969,7 @@ func (st *stage) contents() {
 			// New Batch', against 'Title - 01v2 - 06 - Batch', 'Title -
 			// Unofficial Batch' and 'Title 2026 (Episode 897-908) Batch')
 			if q, at := p, i; !inside && i < st.over {
-				if tags[p].Is(TagTypeText) && strings.EqualFold(tags[p].v[0], "unofficial") {
+				if tags[p].Is(tagTypeText) && strings.EqualFold(tags[p].v[0], "unofficial") {
 					q, at = st.prev(p, sh.first), p
 				}
 				if q == -1 || !strings.HasSuffix(strings.Trim(st.between(q, at), " _"), "-") {
@@ -1979,25 +1979,25 @@ func (st *stage) contents() {
 			// with a word behind it in its bracket it is a word of a phrase.
 			// No name of the corpora has one, and the rule keeps a record
 			// that would ('[MP3] Artist - Live (Batch Release) (2019)')
-			if k := st.nextIn(i); inside && k != -1 && tags[k].Is(TagTypeText) && !allDigits(tags[k].v[0], 4) {
+			if k := st.nextIn(i); inside && k != -1 && tags[k].Is(tagTypeText) && !allDigits(tags[k].v[0], 4) {
 				continue
 			}
 			tags[i] = unit(tag, unitBatch)
-			if p != -1 && tags[p].Is(TagTypeText) && strings.EqualFold(tags[p].v[0], "unofficial") {
+			if p != -1 && tags[p].Is(tagTypeText) && strings.EqualFold(tags[p].v[0], "unofficial") {
 				tags[p] = unit(tags[p], unitNote)
 			}
 		case strings.EqualFold(tag.v[0], "complete"):
 			n := st.next(i, len(tags))
 			// 'The Complete TV Series'
-			if n == i+2 && plain(tags[i+1]) && tags[n].Is(TagTypeText) && strings.EqualFold(tags[n].v[0], "tv") {
-				if k := st.next(n, len(tags)); k == n+2 && plain(tags[n+1]) && tags[k].Is(TagTypeText) && strings.EqualFold(tags[k].v[0], "series") {
+			if n == i+2 && plain(tags[i+1]) && tags[n].Is(tagTypeText) && strings.EqualFold(tags[n].v[0], "tv") {
+				if k := st.next(n, len(tags)); k == n+2 && plain(tags[n+1]) && tags[k].Is(tagTypeText) && strings.EqualFold(tags[k].v[0], "series") {
 					tags[n] = unit(tags[n], unitHolds, "TV")
 					n = k
 				}
 			}
 			// 'The Complete Batch'
-			batch := n != -1 && (tags[n].Is(TagTypeText) || tags[n].typ == tagTypeUnit) && strings.EqualFold(tags[n].v[0], "batch")
-			if n == -1 || !plain(tags[n-1]) || st.prev(n, i) != i && tags[st.prev(n, i)].typ != tagTypeUnit || !tags[n].Is(TagTypeText) && !batch ||
+			batch := n != -1 && (tags[n].Is(tagTypeText) || tags[n].typ == tagTypeUnit) && strings.EqualFold(tags[n].v[0], "batch")
+			if n == -1 || !plain(tags[n-1]) || st.prev(n, i) != i && tags[st.prev(n, i)].typ != tagTypeUnit || !tags[n].Is(tagTypeText) && !batch ||
 				!strings.EqualFold(tags[n].v[0], "series") && !strings.EqualFold(tags[n].v[0], "collection") && !batch {
 				continue
 			}
@@ -2021,17 +2021,17 @@ func (st *stage) contents() {
 			} else {
 				tags[n] = unit(tags[n], unitNote)
 				// 'Complete Series Collection'
-				if k := st.next(n, len(tags)); k == n+2 && plain(tags[n+1]) && tags[k].Is(TagTypeText) && strings.EqualFold(tags[k].v[0], "collection") {
+				if k := st.next(n, len(tags)); k == n+2 && plain(tags[n+1]) && tags[k].Is(tagTypeText) && strings.EqualFold(tags[k].v[0], "collection") {
 					tags[k], n = unit(tags[k], unitNote), k
 				}
 			}
 			// the episodes it holds, behind it in its bracket ('(Complete
 			// Series 001-500)')
-			if k := n + 2; inside && k+2 < len(tags) && plain(tags[n+1]) && tags[k].Is(TagTypeText) && allDigits(tags[k].v[0], 4) &&
-				tags[k+1].v[1] == "-" && tags[k+2].Is(TagTypeText) && allDigits(tags[k+2].v[0], 4) && atoi(tags[k].v[0]) < atoi(tags[k+2].v[0]) {
-				st.merges = append(st.merges, merge{k, k + 3, TagTypeSeries, []string{"", "", tags[k].v[0], "-", tags[k+2].v[0]}})
+			if k := n + 2; inside && k+2 < len(tags) && plain(tags[n+1]) && tags[k].Is(tagTypeText) && allDigits(tags[k].v[0], 4) &&
+				tags[k+1].v[1] == "-" && tags[k+2].Is(tagTypeText) && allDigits(tags[k+2].v[0], 4) && atoi(tags[k].v[0]) < atoi(tags[k+2].v[0]) {
+				st.merges = append(st.merges, merge{k, k + 3, tagTypeSeries, []string{"", "", tags[k].v[0], "-", tags[k+2].v[0]}})
 			}
-			if p > sh.first && tags[p].Is(TagTypeText) && strings.EqualFold(tags[p].v[0], "the") && plain(tags[p+1]) {
+			if p > sh.first && tags[p].Is(tagTypeText) && strings.EqualFold(tags[p].v[0], "the") && plain(tags[p+1]) {
 				tags[p] = unit(tags[p], unitNote)
 			}
 			i = n
@@ -2079,11 +2079,11 @@ func (st *stage) units() {
 		tag := tags[i]
 		// behind an episode written with a marker, the words are the title
 		// of the episode ('S00E04 Special 4 1080p')
-		if tag.typ == TagTypeSeries && tag.wroteEpisode() && !bare(tag) && i < sh.head {
+		if tag.typ == tagTypeSeries && tag.wroteEpisode() && !bare(tag) && i < sh.head {
 			i = sh.head - 1
 			continue
 		}
-		if tag.typ != TagTypeText {
+		if tag.typ != tagTypeText {
 			continue
 		}
 		text := tag.v[0]
@@ -2107,7 +2107,7 @@ func (st *stage) units() {
 			// and 'TV Series' says what the release holds wherever it
 			// stands, which the discs of one uploader have ('[DVDISO]
 			// Doraemon - Disc 7 of 9, TV Series')
-			if n := i + 2; n < len(tags) && strings.EqualFold(text, "tv") && plain(tags[i+1]) && tags[n].Is(TagTypeText) && strings.EqualFold(tags[n].v[0], "series") {
+			if n := i + 2; n < len(tags) && strings.EqualFold(text, "tv") && plain(tags[i+1]) && tags[n].Is(tagTypeText) && strings.EqualFold(tags[n].v[0], "series") {
 				tags[i], tags[n] = unit(tag, unitHolds, "TV"), unit(tags[n], unitNote)
 			}
 			if m, ok := markerOf(text); !ok || m.kind != unitVolume || !sh.video || st.in[i] == bracketNone || st.prevIn(i) != -1 {
@@ -2131,7 +2131,7 @@ func (st *stage) units() {
 				continue
 			}
 			// half an extra, which the dot sets apart ('OVA3.5')
-			if k := i + 2; k < sh.head && num != "" && list == "" && m.kind != unitVolume && tags[i+1].v[1] == "." && tags[k].Is(TagTypeText) &&
+			if k := i + 2; k < sh.head && num != "" && list == "" && m.kind != unitVolume && tags[i+1].v[1] == "." && tags[k].Is(tagTypeText) &&
 				allDigits(tags[k].v[0], 1) && (st.next(k, sh.head) == -1 || st.in[st.next(k, sh.head)] != bracketNone) {
 				st.merges = append(st.merges, merge{i, k + 1, tagTypeUnit, []string{m.kind, num + "." + tags[k].v[0]}})
 				i = k
@@ -2146,7 +2146,7 @@ func (st *stage) units() {
 				} else if e, n, l, ok := fused(end); ok && e.kind == m.kind && l == "" {
 					end = n
 				}
-				if (tags[k].Is(TagTypeText) || bare(tags[k])) && allDigits(end, 3) && atoi(num) < atoi(end) {
+				if (tags[k].Is(tagTypeText) || bare(tags[k])) && allDigits(end, 3) && atoi(num) < atoi(end) {
 					st.merges = append(st.merges, merge{i, k + 1, tagTypeUnit, []string{m.kind, num, "-", end}})
 					i = k
 					continue
@@ -2169,7 +2169,7 @@ func (st *stage) units() {
 		m, ok := markerOf(text)
 		if !ok {
 			// 'END' behind the title says the show ends with this release
-			if n := st.next(i, sh.head); text == "END" && p > sh.first && tags[p].Is(TagTypeText) && (n == -1 || st.in[n] != bracketNone && !inside) {
+			if n := st.next(i, sh.head); text == "END" && p > sh.first && tags[p].Is(tagTypeText) && (n == -1 || st.in[n] != bracketNone && !inside) {
 				tags[i] = unit(tag, unitNote)
 			}
 			continue
@@ -2230,7 +2230,7 @@ func (st *stage) units() {
 		// with no number: what the release is
 		n := st.next(i, sh.head)
 		before := strings.Trim(st.between(p, i), " _")
-		ends := n == -1 || st.in[n] != bracketNone && !inside || inside && st.nextIn(i) == -1 || !tags[n].Is(TagTypeText, TagTypeSeries) ||
+		ends := n == -1 || st.in[n] != bracketNone && !inside || inside && st.nextIn(i) == -1 || !tags[n].Is(tagTypeText, tagTypeSeries) ||
 			strings.ContainsAny(st.between(i, n), "-+&/")
 		// more than one of them is a pack ('Title (2015) Specials (BD 1080p)')
 		plural := m.kind == "" && m.alone || strings.EqualFold(text, "specials")
@@ -2241,7 +2241,7 @@ func (st *stage) units() {
 			if m.apart || tags[p].typ == tagTypeUnit && strings.ContainsAny(st.between(p, i), "/-&+") {
 				tags[i] = unit(tag, unitHolds, m.holds)
 			}
-		case m.holds == "TV" && n == i+2 && plain(tags[i+1]) && tags[n].Is(TagTypeText) && strings.EqualFold(tags[n].v[0], "series"):
+		case m.holds == "TV" && n == i+2 && plain(tags[i+1]) && tags[n].Is(tagTypeText) && strings.EqualFold(tags[n].v[0], "series"):
 			// '[DVDISO] Doraemon - Disc 7 of 9, TV Series'
 			tags[i], tags[n] = unit(tag, unitHolds, m.holds), unit(tags[n], unitNote)
 		case !ends:
@@ -2283,9 +2283,9 @@ func article(s string) bool {
 func (st *stage) prevIn(i int) int {
 	for i--; i >= 0; i-- {
 		switch tag := st.tags[i]; {
-		case tag.typ == TagTypeDelim && strings.ContainsAny(tag.v[1], "()[]{}"):
+		case tag.typ == tagTypeDelim && strings.ContainsAny(tag.v[1], "()[]{}"):
 			return -1
-		case tag.typ != TagTypeDelim && tag.typ != TagTypeWhitespace:
+		case tag.typ != tagTypeDelim && tag.typ != tagTypeWhitespace:
 			return i
 		}
 	}
@@ -2295,9 +2295,9 @@ func (st *stage) prevIn(i int) int {
 func (st *stage) nextIn(i int) int {
 	for i++; i < len(st.tags); i++ {
 		switch tag := st.tags[i]; {
-		case tag.typ == TagTypeDelim && strings.ContainsAny(tag.v[1], "()[]{}"):
+		case tag.typ == tagTypeDelim && strings.ContainsAny(tag.v[1], "()[]{}"):
 			return -1
-		case tag.typ != TagTypeDelim && tag.typ != TagTypeWhitespace:
+		case tag.typ != tagTypeDelim && tag.typ != tagTypeWhitespace:
 			return i
 		}
 	}
@@ -2312,17 +2312,17 @@ func (st *stage) nextIn(i int) int {
 func (st *stage) counted(j int, kind string) (first, last string, ok bool) {
 	tags := st.tags
 	switch tag := tags[j]; {
-	case tag.typ == TagTypeText && kind == unitVolume && strings.Contains(tag.v[0], "&"):
+	case tag.typ == tagTypeText && kind == unitVolume && strings.Contains(tag.v[0], "&"):
 		// 'Vol.1&2'
 		a, c, _ := strings.Cut(tag.v[0], "&")
 		return a, "", allDigits(a, 3) && allDigits(c, 3)
-	case tag.typ == TagTypeText && allDigits(tag.v[0], 3):
+	case tag.typ == tagTypeText && allDigits(tag.v[0], 3):
 		first = tag.v[0]
 		// 'Vol.1-5', 'BOX 1-10', 'Vol 1-3', and for a volume with spaces
 		// beside the hyphen, where the episode lexer reads the end ('Vol 01
 		// -02')
 		k := j + 2
-		if k >= len(tags) || !tags[j+1].Is(TagTypeDelim) {
+		if k >= len(tags) || !tags[j+1].Is(tagTypeDelim) {
 			return first, "", true
 		}
 		end := tags[k].v[0]
@@ -2330,7 +2330,7 @@ func (st *stage) counted(j int, kind string) (first, last string, ok bool) {
 			end = tags[k].v[2]
 		}
 		d := tags[j+1].v[1]
-		if (d == "-" || kind == unitVolume && strings.Trim(d, " ") == "-") && (tags[k].Is(TagTypeText) || bare(tags[k])) &&
+		if (d == "-" || kind == unitVolume && strings.Trim(d, " ") == "-") && (tags[k].Is(tagTypeText) || bare(tags[k])) &&
 			allDigits(end, 3) && atoi(first) < atoi(end) {
 			if kind == unitVolume {
 				tags[k] = unit(tags[k], unitNote)
@@ -2452,7 +2452,7 @@ func (st *stage) numbers() {
 			continue
 		}
 		q, p, j := st.prev(i, sh.first), i, st.next(i, sh.head)
-		if j == i+1 && tags[j].Is(TagTypeVersion) {
+		if j == i+1 && tags[j].Is(tagTypeVersion) {
 			p, j = j, st.next(j, sh.head)
 		}
 		// behind the version of the start the hyphen may stand with no
@@ -2468,7 +2468,7 @@ func (st *stage) numbers() {
 	season := -1
 	var lexed int
 	for i, tag := range tags {
-		if tag.typ != TagTypeSeries {
+		if tag.typ != tagTypeSeries {
 			continue
 		}
 		switch {
@@ -2488,7 +2488,7 @@ func (st *stage) numbers() {
 	// in front of the year that ends the title a number is a word of it
 	for i := max(sh.first, sh.year) + 1; i < sh.head; i++ {
 		tag := tags[i]
-		if tag.typ != TagTypeText && !bare(tag) {
+		if tag.typ != tagTypeText && !bare(tag) {
 			continue
 		}
 		// a number starts with a digit, a number sign or a fullwidth digit
@@ -2498,9 +2498,9 @@ func (st *stage) numbers() {
 		// the next episode of a list, and the end of a range behind the
 		// version of its start, are written as the episode in front of them
 		// is and are higher ('- 01+02', '- 01v2-04')
-		if p := st.prev(i, sh.first); tag.typ == TagTypeText && p != -1 && allDigits(tag.v[0], 4) {
+		if p := st.prev(i, sh.first); tag.typ == tagTypeText && p != -1 && allDigits(tag.v[0], 4) {
 			d, q := st.between(p, i), p
-			if tags[p].Is(TagTypeVersion) && p > 0 && bare(tags[p-1]) && d == "-" {
+			if tags[p].Is(tagTypeVersion) && p > 0 && bare(tags[p-1]) && d == "-" {
 				q = p - 1
 			}
 			if bare(tags[q]) && (q != p || d == "+" || d == "&") && len(tags[q].v[2]) == len(tag.v[0]) && atoi(tags[q].v[2]) < atoi(tag.v[0]) {
@@ -2526,7 +2526,7 @@ func (st *stage) numbers() {
 		case ok && len(cands) < cap(cands):
 			cands = append(cands, c)
 		case !ok && c.joined && c.lexed:
-			tags[i] = tag.As(TagTypeText, nil)
+			tags[i] = tag.As(tagTypeText, nil)
 			lexed--
 		}
 	}
@@ -2547,14 +2547,14 @@ func (st *stage) numbers() {
 		// such range ('Mobile Suit Gundam 00 - 12')
 		for _, x := range cands {
 			if !x.lexed && x.to != -1 && bare(tags[x.to]) && len(x.num) == len(x.last) && (len(x.num) >= 3 || x.num[0] == '0') && atoi(x.num) != 0 {
-				st.merges = append(st.merges, merge{x.at, x.to + 1, TagTypeSeries, []string{"", "", x.num, "-", x.last}})
+				st.merges = append(st.merges, merge{x.at, x.to + 1, tagTypeSeries, []string{"", "", x.num, "-", x.last}})
 				return
 			}
 		}
 		for _, x := range cands {
 			if nx := st.next(x.at, sh.head); x.lexed && c.lexed && x.score <= c.score-3 && x.at < c.at &&
-				nx != -1 && tags[nx].Is(TagTypeText) && !allDigits(tags[nx].v[0], 4) {
-				tags[x.at] = tags[x.at].As(TagTypeText, nil)
+				nx != -1 && tags[nx].Is(tagTypeText) && !allDigits(tags[nx].v[0], 4) {
+				tags[x.at] = tags[x.at].As(tagTypeText, nil)
 			}
 		}
 		return
@@ -2566,10 +2566,10 @@ func (st *stage) numbers() {
 	switch {
 	case c.score < need:
 	case c.half:
-		// the half is read from the text of the tag, see Tag.fraction
-		st.merges = append(st.merges, merge{c.at, c.to + 1, TagTypeSeries, []string{"", c.num}})
+		// the half is read from the text of the tag, see nameTag.fraction
+		st.merges = append(st.merges, merge{c.at, c.to + 1, tagTypeSeries, []string{"", c.num}})
 	case c.to != -1:
-		st.merges = append(st.merges, merge{c.at, c.to + 1, TagTypeSeries, []string{"", "", c.num, "-", c.last}})
+		st.merges = append(st.merges, merge{c.at, c.to + 1, tagTypeSeries, []string{"", "", c.num, "-", c.last}})
 	default:
 		tags[c.at] = episode(tags[c.at], c.num)
 	}
@@ -2588,7 +2588,7 @@ func (st *stage) numbers() {
 // or nil, and season the tag of the season the head writes, or -1.
 func (st *stage) score(i int, sp *span, season int) (candidate, bool) {
 	tags, sh := st.tags, st.sh
-	c := candidate{at: i, to: -1, dash: -1, of: -1, lexed: tags[i].typ == TagTypeSeries}
+	c := candidate{at: i, to: -1, dash: -1, of: -1, lexed: tags[i].typ == tagTypeSeries}
 	num := fold(tags[i].v[0])
 	if c.lexed {
 		if num = tags[i].v[2]; tags[i].fraction() != "" {
@@ -2620,7 +2620,7 @@ func (st *stage) score(i int, sp *span, season int) (candidate, bool) {
 	if p != -1 {
 		// a dash that is no hyphen is a word to the lexers, and sets the
 		// episode off as a hyphen does ('Aikatsu! ‒ 100')
-		if before = st.between(p, i); sp == nil && tags[p].Is(TagTypeText) && isDash(tags[p].v[0]) && before != "" {
+		if before = st.between(p, i); sp == nil && tags[p].Is(tagTypeText) && isDash(tags[p].v[0]) && before != "" {
 			c.dash, before = p, " - "
 			p = st.prev(p, lo)
 		}
@@ -2628,9 +2628,9 @@ func (st *stage) score(i int, sp *span, season int) (candidate, bool) {
 	if n != -1 {
 		after = st.between(i, n)
 	}
-	number := func(k int) bool { return k != -1 && tags[k].Is(TagTypeText) && allDigits(tags[k].v[0], 4) }
+	number := func(k int) bool { return k != -1 && tags[k].Is(tagTypeText) && allDigits(tags[k].v[0], 4) }
 	// the number of episodes behind it ('01 of 24', '[04 of 12]')
-	if k := st.next(n, hi); n != -1 && number(k) && tags[n].Is(TagTypeText) && strings.EqualFold(tags[n].v[0], "of") &&
+	if k := st.next(n, hi); n != -1 && number(k) && tags[n].Is(tagTypeText) && strings.EqualFold(tags[n].v[0], "of") &&
 		strings.Trim(after, " _") == "" && atoi(num) <= atoi(tags[k].v[0]) {
 		c.of = n
 		if n = st.next(k, hi); n != -1 {
@@ -2689,7 +2689,7 @@ func (st *stage) score(i int, sp *span, season int) (candidate, bool) {
 		return c, false
 	// the season follows the title, and the number is a part of that
 	// ('Mobile Suit Gundam 00 Season 2')
-	case n != -1 && c.to == -1 && tags[n].Is(TagTypeSeries) && !tags[n].wroteEpisode() && strings.Trim(after, " _") == "":
+	case n != -1 && c.to == -1 && tags[n].Is(tagTypeSeries) && !tags[n].wroteEpisode() && strings.Trim(after, " _") == "":
 		return c, false
 	// written onto a word, or counting the word behind it
 	case before == "-" && st.word(p), after == "-" && st.word(n) && c.to == -1:
@@ -2697,7 +2697,7 @@ func (st *stage) score(i int, sp *span, season int) (candidate, bool) {
 		return c, false
 	// a number written as an episode is, with a zero or a number sign in
 	// front of it, counts nothing ('#01 All's well that ends well')
-	case n != -1 && c.to == -1 && !hash && num[0] != '0' && tags[n].Is(TagTypeText) && strings.Trim(after, " _") == "" &&
+	case n != -1 && c.to == -1 && !hash && num[0] != '0' && tags[n].Is(tagTypeText) && strings.Trim(after, " _") == "" &&
 		(isCounted([]byte(tags[n].v[0])) || isUnit([]byte(tags[n].v[0]))):
 		// behind a hyphen only a word in the plural or a measure is
 		// counted: '- 13 OVA' is episode 13, which is an OVA
@@ -2705,10 +2705,10 @@ func (st *stage) score(i int, sp *span, season int) (candidate, bool) {
 			c.joined = after != ""
 			return c, false
 		}
-	case after == "" && n != -1 && !tags[n].Is(TagTypeVersion):
+	case after == "" && n != -1 && !tags[n].Is(tagTypeVersion):
 		return c, false
 	// counted by the word in front of it
-	case tags[p].Is(TagTypeText) && counts(tags[p].v[0]) && strings.Trim(before, " _.") == "":
+	case tags[p].Is(tagTypeText) && counts(tags[p].v[0]) && strings.Trim(before, " _.") == "":
 		return c, false
 	}
 	// in front of what says that the release is complete, a number is a
@@ -2744,7 +2744,7 @@ func (st *stage) score(i int, sp *span, season int) (candidate, bool) {
 		c.score += 2
 	}
 	// behind the season, or behind a year or a season in a bracket
-	if sp == nil && p != -1 && (p == season || tags[p].Is(TagTypeDate, TagTypeSeries) && st.in[p] != bracketNone && !tags[p].wroteEpisode()) {
+	if sp == nil && p != -1 && (p == season || tags[p].Is(tagTypeDate, tagTypeSeries) && st.in[p] != bracketNone && !tags[p].wroteEpisode()) {
 		c.score += 2
 	}
 	if c.to != -1 && !c.half {
@@ -2755,7 +2755,7 @@ func (st *stage) score(i int, sp *span, season int) (candidate, bool) {
 	switch {
 	case n == -1:
 		c.score++
-	case tags[n].Is(TagTypeVersion):
+	case tags[n].Is(tagTypeVersion):
 		c.score += 3
 	case st.in[n] != bracketNone && sp == nil, tags[n].Is(tagTypeUnit):
 		c.score++
@@ -2766,7 +2766,7 @@ func (st *stage) score(i int, sp *span, season int) (candidate, bool) {
 		c.score -= 2
 	}
 	// a version in the bracket behind it
-	if n == -1 && sp == nil && end+2 < len(tags) && tags[end+2].Is(TagTypeVersion) && st.in[end+2] != bracketNone {
+	if n == -1 && sp == nil && end+2 < len(tags) && tags[end+2].Is(tagTypeVersion) && st.in[end+2] != bracketNone {
 		c.score += 2
 	}
 	if sh.sum {
@@ -2780,8 +2780,8 @@ func (st *stage) score(i int, sp *span, season int) (candidate, bool) {
 
 // tvEnd returns the number at the start of the text at n when 'TV' follows it
 // there, ie the '412' of '412TV', and the empty string otherwise.
-func tvEnd(tags []Tag, n int) string {
-	if n == -1 || !tags[n].Is(TagTypeText) {
+func tvEnd(tags []nameTag, n int) string {
+	if n == -1 || !tags[n].Is(tagTypeText) {
 		return ""
 	}
 	s := tags[n].v[0]
@@ -2819,7 +2819,7 @@ func tvEnd(tags []Tag, n int) string {
 // what the release is and not how much of it: 'Title - OVA' and 'Title -
 // Movie' keep the type the tags give, and more than one opening or ending is
 // a pack of them ('Title NCOP/ED').
-func (b *TagBuilder) packType(r *Release, typ Type) Type {
+func (b *tagBuilder) packType(r *Release, typ Type) Type {
 	n := &r.Numbering
 	if !r.shaped || !typ.Is(Unknown, Movie, Episode, Series) {
 		return typ
@@ -2841,12 +2841,12 @@ func (b *TagBuilder) packType(r *Release, typ Type) Type {
 	// 'Episode 2')
 	marked := false
 	for i, tag := range r.tags {
-		if tag.typ != TagTypeSeries || !tag.wroteEpisode() {
+		if tag.typ != tagTypeSeries || !tag.wroteEpisode() {
 			continue
 		}
 		_, _, plain := ranged(tag)
 		marked = marked || !bare(tag) && !plain
-		if p := i - 2; p >= 0 && r.tags[p].typ == TagTypeSeries && r.tags[i-1].typ == TagTypeDelim && strings.ContainsAny(r.tags[i-1].v[1], "+&") {
+		if p := i - 2; p >= 0 && r.tags[p].typ == tagTypeSeries && r.tags[i-1].typ == tagTypeDelim && strings.ContainsAny(r.tags[i-1].v[1], "+&") {
 			several = true
 		}
 	}
@@ -2886,7 +2886,7 @@ func (st *stage) join(r *Release) {
 			keep = append(keep, m)
 		}
 	}
-	tags, end, at := make([]Tag, 0, len(r.tags)), r.end, 0
+	tags, end, at := make([]nameTag, 0, len(r.tags)), r.end, 0
 	for _, m := range slices.Backward(keep) {
 		tags = append(tags, r.tags[at:m.from]...)
 		var sb strings.Builder
@@ -2894,7 +2894,7 @@ func (st *stage) join(r *Release) {
 			sb.WriteString(tag.v[0])
 		}
 		v := append([]string{sb.String()}, m.vals...)
-		tags = append(tags, Tag{typ: m.typ, v: v, was: TagTypeText ^ wasBit})
+		tags = append(tags, nameTag{typ: m.typ, v: v, was: tagTypeText ^ wasBit})
 		if m.to <= r.end {
 			end -= m.to - m.from - 1
 		}

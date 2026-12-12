@@ -17,43 +17,50 @@ import (
 	"github.com/autobrr/rls/taginfo"
 )
 
-// TagParser is a release tag parser.
-type TagParser struct {
+// Parser parses release names into releases. NewParser makes one with rows of
+// the caller's, and DefaultParser is the one the functions of the package
+// parse with. Its methods may be called from several goroutines at once.
+//
+// The zero Parser is ready to use and reads a name as NewParser() does. All
+// zero Parsers share what they parse with, which is built once, when the
+// first of them parses. A Parser may be copied, and the copy parses as the
+// original does. A method called on a nil *Parser panics.
+type Parser struct {
 	tagParser
-	// load returns what the built-in default parser parses with, which it
-	// builds when first called (see DefaultParser), and tagParser is then not
-	// used. It is nil for every other parser. A copy of the default parser
-	// has the same load, so it parses with the same state, built once. Only
-	// SetBuilder writes load, and no parse may run beside that, as before.
-	load func() *tagParser
+	// own is whether tagParser is what the parser parses with, which it is
+	// for a parser that newTagParser made. A parser without it is the zero
+	// Parser, which parses with builtin and leaves tagParser unused. Only
+	// setBuilder writes the two, and no parse may run beside that.
+	own bool
 }
 
-// tagParser is what a TagParser parses with.
+// tagParser is what a Parser parses with.
 type tagParser struct {
-	builder  Builder
+	builder  releaseBuilder
 	ellip    []byte
-	once     []LexFunc
-	multi    []LexFunc
+	once     []lexFunc
+	multi    []lexFunc
 	notFirst []bool
 	// dispatch gives the lexers of multi that can match at a position.
 	dispatch *dispatch
 	// pooled is whether the tags are lexed into scratch from the pool, which
-	// they are when every lexer is one of this package's. A lexer of a
-	// caller's may keep the slices it is handed, so a parser with one makes
-	// them for each parse alone.
+	// they are when every lexer is one of this package's. A lexer given
+	// with withLexers may keep the slices it is handed, so a parser with one
+	// makes them for each parse alone.
 	pooled bool
 	// isDelim is delim as a byte table: every delimiter is a single ASCII
 	// byte, so membership is all the regexp ever decided.
 	isDelim [256]bool
 }
 
-// NewTagParser creates a new release tag parser.
-func NewTagParser(infos map[string][]*taginfo.Taginfo, lexers ...Lexer) Parser {
-	return newTagParser(DefaultBuilder, infos, lexers...)
+// newParserWith creates a parser with the tag infos and the lexers given, and
+// defaultBuilder as its builder.
+func newParserWith(infos map[string][]*taginfo.Taginfo, lexers ...nameLexer) *Parser {
+	return newTagParser(defaultBuilder, infos, lexers...)
 }
 
-// newTagParser is NewTagParser with the builder to use.
-func newTagParser(builder Builder, infos map[string][]*taginfo.Taginfo, lexers ...Lexer) *TagParser {
+// newTagParser is newParserWith with the builder to use.
+func newTagParser(builder releaseBuilder, infos map[string][]*taginfo.Taginfo, lexers ...nameLexer) *Parser {
 	// delims
 	var v []string
 	for r := range rune(255) {
@@ -67,7 +74,7 @@ func newTagParser(builder Builder, infos map[string][]*taginfo.Taginfo, lexers .
 	// ('(?-i:MAX)') is stored as written, and in upper case when that matches,
 	// as false: the word in another case is a group ('[Max] Show - 01')
 	short := make(map[string]bool)
-	hdr := strings.ToLower(TagTypeHDR.String())
+	hdr := strings.ToLower(tagTypeHDR.String())
 	for typ, v := range infos {
 		if typ == hdr {
 			continue
@@ -96,7 +103,7 @@ func newTagParser(builder Builder, infos map[string][]*taginfo.Taginfo, lexers .
 	offer := &gateOffer{gates: make(map[unsafe.Pointer]*lexGate)}
 	gateOffers.Store(delim, offer)
 	defer gateOffers.Delete(delim)
-	var once, multi []LexFunc
+	var once, multi []lexFunc
 	var notFirst []bool
 	var gates []*lexGate
 	pooled := true
@@ -116,11 +123,11 @@ func newTagParser(builder Builder, infos map[string][]*taginfo.Taginfo, lexers .
 	}
 	// init builder
 	if b, ok := builder.(interface {
-		Init(map[string][]*taginfo.Taginfo) Builder
+		Init(map[string][]*taginfo.Taginfo) releaseBuilder
 	}); ok {
 		builder = b.Init(infos)
 	}
-	p := &TagParser{tagParser: tagParser{
+	p := &Parser{own: true, tagParser: tagParser{
 		builder:  builder,
 		ellip:    []byte("..."),
 		once:     once,
@@ -141,34 +148,41 @@ type ParserOption func(*parserOptions)
 // parserOptions are what the options given to NewParser change.
 type parserOptions struct {
 	extras []map[string][]*taginfo.Taginfo
-	lexers []Lexer
+	lexers []nameLexer
 }
 
-// NewParser creates a tag parser with the built-in tag infos and the default
-// lexers, changed by opts. With no options it builds the parser
-// NewDefaultParser builds. It returns the concrete type, as ParseHint and
-// SetBuilder are methods of it, and it can still be assigned to DefaultParser.
-// The builder is DefaultBuilder, as with NewTagParser.
-func NewParser(opts ...ParserOption) *TagParser {
+// NewParser creates a parser with the built-in tag infos, changed by opts.
+// With no options it reads a name as the zero Parser and the built-in
+// DefaultParser do. Each call builds a parser of its own, which costs what
+// the first parse of the built-in one costs, so make one and keep it. A nil
+// option changes nothing.
+func NewParser(opts ...ParserOption) *Parser {
 	var o parserOptions
 	for _, opt := range opts {
-		opt(&o)
+		if opt != nil {
+			opt(&o)
+		}
 	}
 	lexers := o.lexers
 	if len(lexers) == 0 {
-		lexers = DefaultLexers()
+		lexers = defaultLexers()
 	}
-	return NewTagParser(taginfo.All(o.extras...), lexers...).(*TagParser)
+	return newParserWith(taginfo.All(o.extras...), lexers...)
 }
 
-// WithTaginfo adds tag infos to the built-in ones, keyed by tag type as
-// taginfo.All keys them ('collection'), the way a caller adds the streaming
-// services it knows. It may be given more than once, and the maps add up in
-// the order given. The infos under a key the built-in infos already have are
-// added after the built-in ones and do not replace them, so where a built-in
-// and an extra info match the same text the built-in one is found. A nil map
-// adds nothing, and a nil info in a map is left out, which is what a caller
-// has that did not check the error of taginfo.New.
+// WithTaginfo adds vocabulary rows by tag type, using the same keys as
+// taginfo.All ('collection' for streaming services). Within each key,
+// built-in rows take precedence, followed by extra rows in the order
+// supplied. Across keys, lexer order decides which row matches first.
+// For example, an extra 'source' row can match 'H264' before the built-in
+// 'codec' row. Nil maps and nil rows are ignored.
+//
+// A key that is no tag type gives its rows to no field, and a tag type in
+// another case is none ('Collection'). No error says so. A word of fewer
+// than five letters in such a row still counts as a tag where the parser
+// tells a tag from a group, so with a row 'ZZQ' the group of 'H264-ZZQ' is
+// read as the last word left over (GroupWord) and the bracket of '[ZZQ] Show
+// - 01' is not the site.
 func WithTaginfo(extra map[string][]*taginfo.Taginfo) ParserOption {
 	return func(o *parserOptions) {
 		m := make(map[string][]*taginfo.Taginfo, len(extra))
@@ -183,12 +197,12 @@ func WithTaginfo(extra map[string][]*taginfo.Taginfo) ParserOption {
 	}
 }
 
-// WithLexers replaces the default lexers. Given no lexers it changes nothing,
-// and the default lexers, or those of an earlier WithLexers, stay in place, as
+// withLexers replaces the default lexers. Given no lexers it changes nothing,
+// and the default lexers, or those of an earlier withLexers, stay in place, as
 // a parser with no lexers would read every name as text. A lexer keeps what
 // its parser gave it when it was built, so every parser needs lexers of its
-// own: do not give the same Lexer values to two parsers.
-func WithLexers(lexers ...Lexer) ParserOption {
+// own: do not give the same nameLexer values to two parsers.
+func withLexers(lexers ...nameLexer) ParserOption {
 	return func(o *parserOptions) {
 		if len(lexers) != 0 {
 			o.lexers = lexers
@@ -219,25 +233,25 @@ type Hint struct {
 // ParseHint parses a release from src with what the caller knows about it.
 // The zero Hint gives what ParseRelease gives.
 //
-// The type in h is the release type, and the titles and the tags that are
-// kept follow it. It is set when the parser's builder is a *TagBuilder; with
-// any other Builder the release is what its Build returns, and the type in h
-// has no effect. DayFirst applies to the date tags before any builder sees
-// them, and Sports is kept for Event with any builder.
-func (p *TagParser) ParseHint(src []byte, h Hint) Release {
+// The type in h is the release type, and the titles and the fields that are
+// kept follow it. DayFirst applies to the dates before anything else reads
+// them, and Sports is kept for Event.
+func (p *Parser) ParseHint(src []byte, h Hint) Release {
 	tags, end := parseCopy(p, src)
 	return p.buildHint(tags, end, h)
 }
 
 // buildHint builds the release of tags that a parse of p made, with what the
-// caller knows about the name.
-func (p *TagParser) buildHint(tags []Tag, end int, h Hint) Release {
+// caller knows about the name. The type in h is set when the builder of p is a
+// *tagBuilder. Any other builder, which a test sets, builds what its Build
+// returns, with the dates read by DayFirst and with Sports kept for Event.
+func (p *Parser) buildHint(tags []nameTag, end int, h Hint) Release {
 	if h.DayFirst {
 		dayFirst(tags)
 	}
 	var r Release
 	builder := p.state().builder
-	if b, ok := builder.(*TagBuilder); ok {
+	if b, ok := builder.(*tagBuilder); ok {
 		r = b.build(tags, end, h)
 	} else {
 		r = builder.Build(tags, end)
@@ -255,11 +269,11 @@ func (p *TagParser) buildHint(tags []Tag, end int, h Hint) Release {
 //
 // The tags are those Parse made for this call alone, so changing their values
 // in place is safe.
-func dayFirst(tags []Tag) {
+func dayFirst(tags []nameTag) {
 	for i := range tags {
 		v := tags[i].v
 		// a range of years has a fifth value, and is written year first
-		if tags[i].typ != TagTypeDate || len(v) != 4 {
+		if tags[i].typ != tagTypeDate || len(v) != 4 {
 			continue
 		}
 		s := v[0]
@@ -282,34 +296,39 @@ func isDateSep(c byte) bool {
 	return c == '-' || c == '.' || c == '_' || c == ' ' || c == ',' || c == '+'
 }
 
-// SetBuilder sets the builder for the tag parser.
-func (p *TagParser) SetBuilder(builder Builder) {
-	if p.load != nil {
-		// the default parser, or a copy of it, gets a state of its own, so
-		// the builder is set for this parser alone
-		p.tagParser, p.load = *p.load(), nil
+// setBuilder sets the builder for the tag parser.
+func (p *Parser) setBuilder(builder releaseBuilder) {
+	if !p.own {
+		// the zero Parser gets a state of its own, so the builder is set for
+		// this parser alone and not for all that share builtin
+		p.tagParser, p.own = *builtin(), true
 	}
 	p.builder = builder
 }
 
-// state returns what p parses with: its own tagParser, or for the built-in
-// default parser the one that load builds on first use.
-func (p *TagParser) state() *tagParser {
-	if p.load != nil {
-		return p.load()
+// state returns what p parses with: its own tagParser, or for the zero
+// Parser the one that builtin builds on first use. Every parse comes through
+// here, so this is where a nil *Parser is refused, by name and before
+// anything is read through it.
+func (p *Parser) state() *tagParser {
+	if p == nil {
+		panic("rls: nil *Parser")
 	}
-	return &p.tagParser
+	if p.own {
+		return &p.tagParser
+	}
+	return builtin()
 }
 
-// Parse parses tags in buf.
-func (p *TagParser) Parse(src []byte) ([]Tag, int) {
+// parseTags parses the tags of src, which stays the caller's.
+func (p *Parser) parseTags(src []byte) ([]nameTag, int) {
 	return parseCopy(p, src)
 }
 
 // parseCopy parses the tags of a name that is the caller's, given as bytes or
 // as a string. The name is copied into one piece of memory with its working
 // copy, which the tags then share.
-func parseCopy[T string | []byte](p *TagParser, name T) ([]Tag, int) {
+func parseCopy[T string | []byte](p *Parser, name T) ([]nameTag, int) {
 	mem := make([]byte, 2*len(name))
 	n := copy(mem, name)
 	return p.lex(mem[:n:n], mem[n:])
@@ -320,7 +339,7 @@ func parseCopy[T string | []byte](p *TagParser, name T) ([]Tag, int) {
 // and nothing writes to from here on, which a copy of what the caller gave
 // is. The lexers of this package only read it. The tags keep it and the
 // working copy alive, and nothing of the caller's.
-func (p *TagParser) parse(src []byte) ([]Tag, int) {
+func (p *Parser) parse(src []byte) ([]nameTag, int) {
 	return p.lex(src, make([]byte, len(src)))
 }
 
@@ -328,15 +347,15 @@ func (p *TagParser) parse(src []byte) ([]Tag, int) {
 //
 // The tags are lexed into scratch that the next parse uses again, and copied
 // out of it: the tags a caller gets are a slice of their own that is exactly
-// as long as they are, and nothing of the scratch. With a lexer of a caller's
-// in the parser the room is made for the parse alone, as such a lexer may
-// keep the slices it is handed.
-func (p *TagParser) lex(src, buf []byte) ([]Tag, int) {
+// as long as they are, and nothing of the scratch. With a lexer given with
+// withLexers in the parser the room is made for the parse alone, as such a
+// lexer may keep the slices it is handed.
+func (p *Parser) lex(src, buf []byte) ([]nameTag, int) {
 	return p.state().run(src, buf)
 }
 
 // run is lex with the state of the parser.
-func (p *tagParser) run(src, buf []byte) ([]Tag, int) {
+func (p *tagParser) run(src, buf []byte) ([]nameTag, int) {
 	// working buf
 	for i, c := range src {
 		switch c {
@@ -347,12 +366,12 @@ func (p *tagParser) run(src, buf []byte) ([]Tag, int) {
 	}
 	i, n := 0, len(buf)
 	var sc *tagScratch
-	var start, end []Tag
+	var start, end []nameTag
 	if p.pooled {
 		sc = tagScratchPool.Get().(*tagScratch)
 		start, end = sc.take(len(src))
 	} else {
-		start = make([]Tag, 0, tagRoom(len(src)))
+		start = make([]nameTag, 0, tagRoom(len(src)))
 	}
 	// once
 	for _, f := range p.once {
@@ -361,7 +380,21 @@ func (p *tagParser) run(src, buf []byte) ([]Tag, int) {
 	// consume
 	notFirst := false
 	for i < n {
-		start, end, i, _ = p.next(src, buf, start, end, i, n, &notFirst)
+		ns, ne := len(start), len(end)
+		s, e, j, k := p.next(src, buf, start, end, i, n, &notFirst)
+		// A step has to take input from one end of the window, or the walk
+		// would take the same step again without end. No step of next
+		// leaves the window as it was in a parser that newTagParser made.
+		// This holds the walk for a state put together any other way (an
+		// empty ellip matches at every position and takes nothing), and for
+		// a branch of next that a change gets wrong: what the step made is
+		// dropped, and one byte is read as text.
+		if j <= i && k >= n {
+			clear(s[ns:])
+			clear(e[ne:])
+			s, e, j, k = append(s[:ns], newTag(src, buf, tagTypeText, nil, src[i:i+1], src[i:i+1])), e[:ne], i+1, n
+		}
+		start, end, i, n = s, e, j, k
 	}
 	// start, and then end reversed, with the delimiters the lexers took into
 	// their tags as tags of their own
@@ -382,7 +415,7 @@ func (p *tagParser) run(src, buf []byte) ([]Tag, int) {
 // in its place, because they outgrew it or built a slice of their own, is
 // used for that parse and then left to them.
 type tagScratch struct {
-	start, end []Tag
+	start, end []nameTag
 }
 
 var tagScratchPool = sync.Pool{New: func() any { return new(tagScratch) }}
@@ -403,22 +436,22 @@ func tagRoom(n int) int {
 }
 
 // take returns the room for the tags of a name of n bytes, empty.
-func (sc *tagScratch) take(n int) (start, end []Tag) {
+func (sc *tagScratch) take(n int) (start, end []nameTag) {
 	want := tagRoom(n)
 	switch {
 	case cap(sc.start) >= want:
 	case want <= maxScratch:
-		sc.start = make([]Tag, 0, max(want, 64))
+		sc.start = make([]nameTag, 0, max(want, 64))
 	default:
-		return make([]Tag, 0, want), sc.ends()
+		return make([]nameTag, 0, want), sc.ends()
 	}
 	return sc.start[:0], sc.ends()
 }
 
 // ends returns the room for the tags read from the end of a name.
-func (sc *tagScratch) ends() []Tag {
+func (sc *tagScratch) ends() []nameTag {
 	if sc.end == nil {
-		sc.end = make([]Tag, 0, endScratch)
+		sc.end = make([]nameTag, 0, endScratch)
 	}
 	return sc.end[:0]
 }
@@ -426,7 +459,7 @@ func (sc *tagScratch) ends() []Tag {
 // give takes the room back from a parse that lexed start and end into it,
 // and empties it, so that the scratch keeps no name alive while it waits for
 // the next parse.
-func (sc *tagScratch) give(start, end []Tag) {
+func (sc *tagScratch) give(start, end []nameTag) {
 	emptyScratch(sc.start, start)
 	emptyScratch(sc.end, end)
 }
@@ -435,7 +468,7 @@ func (sc *tagScratch) give(start, end []Tag) {
 // scratch. used is what the lexers made of it: the same memory with tags in
 // it, or other memory when the room was not theirs or they left it, in which
 // case there is no telling how far they wrote.
-func emptyScratch(room, used []Tag) {
+func emptyScratch(room, used []nameTag) {
 	if cap(room) != 0 && cap(used) != 0 && unsafe.SliceData(room) == unsafe.SliceData(used) {
 		clear(used)
 		return
@@ -452,12 +485,12 @@ func emptyScratch(room, used []Tag) {
 // Lexers have the choice of matching against src or buf. Buf is the working
 // version of src, with underscores and other runes replaced with spaces. Using
 // buf allows lexers to matching with Go regexp `\b`.
-func (p *tagParser) next(src, buf []byte, start, end []Tag, i, n int, notFirst *bool) ([]Tag, []Tag, int, int) {
+func (p *tagParser) next(src, buf []byte, start, end []nameTag, i, n int, notFirst *bool) ([]nameTag, []nameTag, int, int) {
 	// delimiter
 	if bytes.HasPrefix(src[i:n], p.ellip) {
 		return append(
 			start,
-			newTag(src, buf, TagTypeDelim, nil, p.ellip, p.ellip),
+			newTag(src, buf, tagTypeDelim, nil, p.ellip, p.ellip),
 		), end, i + len(p.ellip), n
 	} else if p.isDelim[src[i]] {
 		j := i + 1
@@ -466,7 +499,7 @@ func (p *tagParser) next(src, buf []byte, start, end []Tag, i, n int, notFirst *
 		}
 		return append(
 			start,
-			newTag(src, buf, TagTypeDelim, nil, src[i:j], src[i:j]),
+			newTag(src, buf, tagTypeDelim, nil, src[i:j], src[i:j]),
 		), end, j, n
 	}
 	// run the lexers that can match here, in lexer order
@@ -503,18 +536,19 @@ func (p *tagParser) next(src, buf []byte, start, end []Tag, i, n int, notFirst *
 	*notFirst = true
 	return append(
 		start,
-		newTag(src, buf, TagTypeText, nil, src[i:j], src[i:j]),
+		newTag(src, buf, tagTypeText, nil, src[i:j], src[i:j]),
 	), end, j, n
 }
 
-// ParseRelease parses a release from src.
-func (p *TagParser) ParseRelease(src []byte) Release {
-	tags, end := p.Parse(src)
+// ParseRelease parses a release from src, which stays the caller's: the
+// release keeps a copy of it.
+func (p *Parser) ParseRelease(src []byte) Release {
+	tags, end := p.parseTags(src)
 	return p.state().builder.Build(tags, end)
 }
 
-// TagBuilder is a release builder.
-type TagBuilder struct {
+// tagBuilder is a release builder.
+type tagBuilder struct {
 	// missing finds acronyms without periods.
 	missing *regexp.Regexp
 	// bad finds bad acronyms with periods.
@@ -562,9 +596,9 @@ type wordRow struct {
 	i int32
 }
 
-// NewTagBuilder creates a new release builder.
-func NewTagBuilder() *TagBuilder {
-	return &TagBuilder{
+// newTagBuilder creates a new release builder.
+func newTagBuilder() *tagBuilder {
+	return &tagBuilder{
 		missing: regexp.MustCompile(`\b[A-Z][\. ][A-Z](?:[\. ][A-Z])*[\. ]?\b`),
 		bad:     regexp.MustCompile(`[^A-Z][-\. ][A-Z]\.($|[^A-Z])`),
 		fix:     regexp.MustCompile(`([A-Z])\.`),
@@ -577,8 +611,8 @@ func NewTagBuilder() *TagBuilder {
 }
 
 // Init creates a new builder using the provided infos.
-func (b *TagBuilder) Init(infos map[string][]*taginfo.Taginfo) Builder {
-	return &TagBuilder{
+func (b *tagBuilder) Init(infos map[string][]*taginfo.Taginfo) releaseBuilder {
+	return &tagBuilder{
 		missing:     b.missing,
 		bad:         b.bad,
 		fix:         b.fix,
@@ -587,17 +621,17 @@ func (b *TagBuilder) Init(infos map[string][]*taginfo.Taginfo) Builder {
 		sum:         b.sum,
 		digpre:      b.digpre,
 		digsuf:      b.digsuf,
-		containerf:  newFinder(TagTypeContainer, infos["container"]...),
-		audiof:      newFinder(TagTypeAudio, infos["audio"]...),
-		resolutionf: newFinder(TagTypeResolution, infos["resolution"]...),
-		languagef:   newFinder(TagTypeLanguage, infos["language"]...),
-		groupf:      newFinder(TagTypeGroup, infos["group"]...),
+		containerf:  newFinder(tagTypeContainer, infos["container"]...),
+		audiof:      newFinder(tagTypeAudio, infos["audio"]...),
+		resolutionf: newFinder(tagTypeResolution, infos["resolution"]...),
+		languagef:   newFinder(tagTypeLanguage, infos["language"]...),
+		groupf:      newFinder(tagTypeGroup, infos["group"]...),
 		infos:       infos,
 	}
 }
 
 // Build builds a release from tags.
-func (b *TagBuilder) Build(tags []Tag, end int) Release {
+func (b *tagBuilder) Build(tags []nameTag, end int) Release {
 	return b.build(tags, end, Hint{})
 }
 
@@ -605,7 +639,7 @@ func (b *TagBuilder) Build(tags []Tag, end int) Release {
 // type in h is set before specialDate, unset and titles, the steps that read
 // the type, so that the tags that are unset and the titles that are read are
 // those of that type. Nothing before them reads it.
-func (b *TagBuilder) build(tags []Tag, end int, h Hint) Release {
+func (b *tagBuilder) build(tags []nameTag, end int, h Hint) Release {
 	r := b.assemble(tags, end, h)
 	r.Flags, r.Repack = readOther(r.Other)
 	return r
@@ -613,7 +647,7 @@ func (b *TagBuilder) build(tags []Tag, end int, h Hint) Release {
 
 // assemble builds a release from tags as build does, but for the readings of
 // Other, which build takes from the Other that assemble leaves.
-func (b *TagBuilder) assemble(tags []Tag, end int, h Hint) Release {
+func (b *tagBuilder) assemble(tags []nameTag, end int, h Hint) Release {
 	// flags in brackets that open the name ('[REPACK] [Group] Show'), which
 	// only the meta lexer puts there, are left out of the build of the rest,
 	// so that the rest reads as if it opened the name
@@ -624,7 +658,7 @@ func (b *TagBuilder) assemble(tags []Tag, end int, h Hint) Release {
 		closer, from := tags[k], k+1
 		d := closer.Delim()
 		if cut < len(d) {
-			tags[k], from = NewTag(TagTypeDelim, nil, []byte(d[cut:]), []byte(d[cut:])), k
+			tags[k], from = makeTag(tagTypeDelim, nil, []byte(d[cut:]), []byte(d[cut:])), k
 		}
 		r := b.assemble(tags[from:], end-from, h)
 		tags[k] = closer
@@ -642,15 +676,15 @@ func (b *TagBuilder) assemble(tags []Tag, end int, h Hint) Release {
 				// that closes them, and may have written onto it: the
 				// bracket of a batch mark goes to the delimiters around it
 				// ('[REPACK]([Batch]) Show')
-				if rest := tags[k].Delim(); tags[k].Is(TagTypeDelim) && rest != d[cut:] {
-					closer = NewTag(TagTypeDelim, nil, []byte(d[:cut]+rest), []byte(d[:cut]+rest))
+				if rest := tags[k].Delim(); tags[k].Is(tagTypeDelim) && rest != d[cut:] {
+					closer = makeTag(tagTypeDelim, nil, []byte(d[:cut]+rest), []byte(d[:cut]+rest))
 				}
 				tags[k] = closer
 			}
 		}
 		var other []string
 		for _, tag := range tags[:k] {
-			if tag.Is(TagTypeOther) {
+			if tag.Is(tagTypeOther) {
 				other = appendOnce(other, tag.Other())
 			}
 		}
@@ -711,7 +745,7 @@ func (b *TagBuilder) assemble(tags []Tag, end int, h Hint) Release {
 // numberedAlbum returns an unqualified episode number to the album title
 // when the caller identifies the release as music. Only the hint separates
 // 'Artist - 8-Tracks [2026]' from 'Show - 08 [1080p]'.
-func (b *TagBuilder) numberedAlbum(r *Release) {
+func (b *tagBuilder) numberedAlbum(r *Release) {
 	// A range or a fraction alone does not qualify. A second bare
 	// number can belong to the same album title, so look for any one.
 	for i := range r.tags {
@@ -719,8 +753,8 @@ func (b *TagBuilder) numberedAlbum(r *Release) {
 			continue
 		}
 		for j, tag := range r.tags {
-			if tag.Is(TagTypeSeries) && tag.val(1) == "" {
-				r.tags[j] = tag.As(TagTypeText, nil)
+			if tag.Is(tagTypeSeries) && tag.val(1) == "" {
+				r.tags[j] = tag.As(tagTypeText, nil)
 			}
 		}
 		r.Numbering, r.numbered = r.numbering()
@@ -734,12 +768,12 @@ func (b *TagBuilder) numberedAlbum(r *Release) {
 // delimiter go with the flags: the bracket and what sets it apart from the
 // rest ('] ' of '] (2019)'). It returns 0 when the name has no such flags, or
 // nothing else.
-func leadingFlags(tags []Tag, end int) (int, int) {
-	if end < 3 || !tags[0].Is(TagTypeDelim) || tags[0].Delim() != "[" && tags[0].Delim() != "(" {
+func leadingFlags(tags []nameTag, end int) (int, int) {
+	if end < 3 || !tags[0].Is(tagTypeDelim) || tags[0].Delim() != "[" && tags[0].Delim() != "(" {
 		return 0, 0
 	}
 	var k, cut int
-	for i := 0; i+2 < end && tags[i+1].Is(TagTypeOther) && tags[i+2].Is(TagTypeDelim); i += 2 {
+	for i := 0; i+2 < end && tags[i+1].Is(tagTypeOther) && tags[i+2].Is(tagTypeDelim); i += 2 {
 		d := tags[i+2].Delim()
 		if d == "" || d[0] != ']' && d[0] != ')' {
 			break
@@ -763,7 +797,7 @@ func leadingFlags(tags []Tag, end int) (int, int) {
 }
 
 // init fixes the initial tag set.
-func (b *TagBuilder) init(r *Release) {
+func (b *tagBuilder) init(r *Release) {
 	b.fixHalfEpisode(r)
 	b.fixAudioRange(r)
 	// read a name written the way a fansub group writes one by its brackets
@@ -784,15 +818,15 @@ func (b *TagBuilder) init(r *Release) {
 //
 // The two tags between are left out of a copy of the tags, and their text is
 // the end of the series tag's. The tags the caller gave are not changed.
-func (b *TagBuilder) fixHalfEpisode(r *Release) {
+func (b *tagBuilder) fixHalfEpisode(r *Release) {
 	for i := 0; i+4 < r.end; i++ {
 		tag := r.tags[i]
-		if !tag.Is(TagTypeSeries) || len(tag.v) != 3 || tag.v[1] == "" || tag.v[2] == "" || !strings.HasSuffix(tag.v[0], tag.v[2]) {
+		if !tag.Is(tagTypeSeries) || len(tag.v) != 3 || tag.v[1] == "" || tag.v[2] == "" || !strings.HasSuffix(tag.v[0], tag.v[2]) {
 			continue
 		}
 		dot, half, next := r.tags[i+1], r.tags[i+2], r.tags[i+3]
-		if !dot.Is(TagTypeDelim) || dot.v[0] != "." || !half.Is(TagTypeText) || len(half.v[0]) != 1 || half.v[0][0] < '0' || half.v[0][0] > '9' ||
-			!next.Is(TagTypeDelim) || next.v[0] != "." || !r.tags[i+4].Is(TagTypeResolution, TagTypeSource, TagTypeCodec, TagTypeHDR, TagTypeCollection) {
+		if !dot.Is(tagTypeDelim) || dot.v[0] != "." || !half.Is(tagTypeText) || len(half.v[0]) != 1 || half.v[0][0] < '0' || half.v[0][0] > '9' ||
+			!next.Is(tagTypeDelim) || next.v[0] != "." || !r.tags[i+4].Is(tagTypeResolution, tagTypeSource, tagTypeCodec, tagTypeHDR, tagTypeCollection) {
 			continue
 		}
 		v := slices.Clone(tag.v)
@@ -814,11 +848,11 @@ func (b *TagBuilder) fixHalfEpisode(r *Release) {
 // 24-96]'), in a bracket of its own or not ('[1080p FLAC (24-96)]'). A bracket
 // that closes between the two sets the range apart from the audio ('[Grp]
 // Show [BD 1080p FLAC] (24-48)').
-func (b *TagBuilder) fixAudioRange(r *Release) {
+func (b *tagBuilder) fixAudioRange(r *Release) {
 	var scanned, video bool
 	for i := 0; i < r.end; i++ {
 		// the shape the episode range lexer gives
-		if r.tags[i].typ != TagTypeSeries || len(r.tags[i].v) != 6 {
+		if r.tags[i].typ != tagTypeSeries || len(r.tags[i].v) != 6 {
 			continue
 		}
 		tag := r.tags[i]
@@ -826,13 +860,13 @@ func (b *TagBuilder) fixAudioRange(r *Release) {
 			continue
 		}
 		if !scanned {
-			scanned, video = true, slices.ContainsFunc(r.tags, func(tag Tag) bool { return tag.Is(TagTypeResolution) })
+			scanned, video = true, slices.ContainsFunc(r.tags, func(tag nameTag) bool { return tag.Is(tagTypeResolution) })
 		}
-		if video && !(i >= 2 && r.tags[i-2].Is(TagTypeAudio) && r.tags[i-1].Is(TagTypeDelim) &&
+		if video && !(i >= 2 && r.tags[i-2].Is(tagTypeAudio) && r.tags[i-1].Is(tagTypeDelim) &&
 			(r.tags[i-1].v[0] == " " || r.tags[i-1].v[0] == " (" || r.tags[i-1].v[0] == "(")) {
 			continue
 		}
-		r.tags[i] = tag.As(TagTypeText, nil)
+		r.tags[i] = tag.As(tagTypeText, nil)
 	}
 }
 
@@ -852,8 +886,8 @@ func isSampleRate(s string) bool {
 }
 
 // start finds the first text tag after i.
-func (b *TagBuilder) start(r *Release, i int) int {
-	for ; i < r.end && !r.tags[i].Is(TagTypeText); i++ {
+func (b *tagBuilder) start(r *Release, i int) int {
+	for ; i < r.end && !r.tags[i].Is(tagTypeText); i++ {
 	}
 	return i
 }
@@ -884,9 +918,9 @@ func (b *TagBuilder) start(r *Release, i int) int {
 // title of a record or a game joins across a language or an edition word
 // ('Game.UHD.German.Web-GRP' gives a uhd web, and gave a bluray before; both
 // are wrong).
-func (b *TagBuilder) fixSourceUHD(r *Release) {
+func (b *tagBuilder) fixSourceUHD(r *Release) {
 	for i := range r.end {
-		if !r.tags[i].Is(TagTypeSource) || !strings.EqualFold(r.tags[i].Text(), "UHD") {
+		if !r.tags[i].Is(tagTypeSource) || !strings.EqualFold(r.tags[i].Text(), "UHD") {
 			continue
 		}
 	walks:
@@ -901,9 +935,9 @@ func (b *TagBuilder) fixSourceUHD(r *Release) {
 					continue
 				case s == "WEB", s == "WEB-DL", s == "WEBRiP":
 					k := min(i, j)
-					r.tags[k] = NewTag(TagTypeSource, r.tags[i].f, []byte(r.tags[k].v[0]), []byte("UHD."+s))
+					r.tags[k] = makeTag(tagTypeSource, r.tags[i].f, []byte(r.tags[k].v[0]), []byte("UHD."+s))
 				case !wide && strings.Contains(s, "TV"):
-					r.tags[i] = r.tags[i].as(TagTypeResolution, b.resolutionf)
+					r.tags[i] = r.tags[i].as(tagTypeResolution, b.resolutionf)
 				default:
 					continue
 				}
@@ -916,13 +950,13 @@ func (b *TagBuilder) fixSourceUHD(r *Release) {
 // namesDisc reports whether tags name a disc: a remux, a full disc ('BDMV')
 // or a bluray source other than a bare uhd ('BluRay', 'UHD.BluRay', 'BDRiP',
 // 'BRDRip', 'BDSCR').
-func namesDisc(tags []Tag) bool {
-	return slices.ContainsFunc(tags, func(tag Tag) bool {
+func namesDisc(tags []nameTag) bool {
+	return slices.ContainsFunc(tags, func(tag nameTag) bool {
 		switch {
-		case tag.Is(TagTypeOther):
+		case tag.Is(tagTypeOther):
 			o := tag.Other()
 			return isRemux(o) || o == "BDMV"
-		case tag.Is(TagTypeSource) && !strings.EqualFold(tag.Text(), "UHD"):
+		case tag.Is(tagTypeSource) && !strings.EqualFold(tag.Text(), "UHD"):
 			s := strings.ToUpper(tag.Source())
 			return strings.Contains(s, "BLURAY") || strings.HasPrefix(s, "BD") || strings.HasPrefix(s, "BRD") || strings.HasPrefix(s, "UHD.BD")
 		}
@@ -933,7 +967,7 @@ func namesDisc(tags []Tag) bool {
 // fixMusic fixes music tags. Changes single cbr audio tag to the cbr container
 // (ie, a comic) tag, changes 16bit arch tag to audio tag, and a single episode
 // in a name with a music exclusive audio tag and no resolution to text.
-func (b *TagBuilder) fixMusic(r *Release) {
+func (b *tagBuilder) fixMusic(r *Release) {
 	// when only one music tag of `cbr`, change to container `cbr` (comic)
 	countCbr, posCbr, hasCbr, musicExcl := 0, 0, false, false
 	// scanned is whether the tags after i were searched for a music exclusive
@@ -941,7 +975,7 @@ func (b *TagBuilder) fixMusic(r *Release) {
 	var scanned bool
 	for i := 0; i < r.end; i++ {
 		// count audio tags and position of cbr tag
-		if r.tags[i].Is(TagTypeAudio) {
+		if r.tags[i].Is(tagTypeAudio) {
 			if r.tags[i].Audio() == "CBR" {
 				hasCbr, posCbr = true, i
 			}
@@ -949,25 +983,25 @@ func (b *TagBuilder) fixMusic(r *Release) {
 			countCbr++
 		}
 		// fix single ep, and 16bit tag when music exclusive
-		if singleEp, sbBit := r.tags[i].SingleEp(), (r.tags[i].Is(TagTypeArch) && r.tags[i].Arch() == "16bit"); singleEp || sbBit {
+		if singleEp, sbBit := r.tags[i].SingleEp(), (r.tags[i].Is(tagTypeArch) && r.tags[i].Arch() == "16bit"); singleEp || sbBit {
 			for j := i + 1; !musicExcl && !scanned && j < r.end; j++ {
-				musicExcl = musicExcl || (r.tags[j].Is(TagTypeAudio) && r.tags[j].InfoExcl())
+				musicExcl = musicExcl || (r.tags[j].Is(tagTypeAudio) && r.tags[j].InfoExcl())
 			}
 			scanned = true
 			switch {
 			// a record numbers its tracks and has no resolution, so a single
 			// episode in a name with one is the episode ('[DSD] Show - 01
 			// [1080p]')
-			case musicExcl && singleEp && !slices.ContainsFunc(r.tags[:r.end], func(tag Tag) bool { return tag.Is(TagTypeResolution) }):
-				r.tags[i] = r.tags[i].As(TagTypeText, nil)
+			case musicExcl && singleEp && !slices.ContainsFunc(r.tags[:r.end], func(tag nameTag) bool { return tag.Is(tagTypeResolution) }):
+				r.tags[i] = r.tags[i].As(tagTypeText, nil)
 			case musicExcl && sbBit:
-				r.tags[i] = r.tags[i].as(TagTypeAudio, b.audiof)
+				r.tags[i] = r.tags[i].as(tagTypeAudio, b.audiof)
 			}
 		}
 	}
 	// change single cbr audio tag to the cbr container tag
 	if hasCbr && countCbr == 1 {
-		r.tags[posCbr] = r.tags[posCbr].as(TagTypeContainer, b.containerf)
+		r.tags[posCbr] = r.tags[posCbr].as(tagTypeContainer, b.containerf)
 	}
 }
 
@@ -975,18 +1009,18 @@ func (b *TagBuilder) fixMusic(r *Release) {
 // season: '04', '00', 'E04', 'EP04' or 'Episode 04'. A range ('01-12',
 // 'E01E02', 'E05-E07') is not one episode, and half an episode ('21.5', 'Ep
 // 5.5') has no absolute number.
-func bareEpisode(tags []Tag, i int) bool {
+func bareEpisode(tags []nameTag, i int) bool {
 	tag := tags[i]
-	if !tag.Is(TagTypeSeries) || len(tag.v) != 3 || tag.v[1] != "" || tag.v[2] == "" || tag.fraction() != "" {
+	if !tag.Is(tagTypeSeries) || len(tag.v) != 3 || tag.v[1] != "" || tag.v[2] == "" || tag.fraction() != "" {
 		return false
 	}
 	// one end of a range between two tags, the higher number last
-	if peek(tags, i+1, TagTypeDelim) && tags[i+1].rangeDelim() && peek(tags, i+2, TagTypeSeries) && tags[i+2].v[1] == "" && atoi(tags[i+2].val(2)) > atoi(tag.v[2]) ||
-		i >= 2 && tags[i-1].rangeDelim() && tags[i-2].Is(TagTypeSeries) && tags[i-2].v[1] == "" && atoi(tags[i-2].val(2)) < atoi(tag.v[2]) {
+	if peek(tags, i+1, tagTypeDelim) && tags[i+1].rangeDelim() && peek(tags, i+2, tagTypeSeries) && tags[i+2].v[1] == "" && atoi(tags[i+2].val(2)) > atoi(tag.v[2]) ||
+		i >= 2 && tags[i-1].rangeDelim() && tags[i-2].Is(tagTypeSeries) && tags[i-2].v[1] == "" && atoi(tags[i-2].val(2)) < atoi(tag.v[2]) {
 		return false
 	}
-	return !(peek(tags, i+1, TagTypeDelim) && tags[i+1].v[0] == "." &&
-		peek(tags, i+2, TagTypeText) && tags[i+2].v[0] != "" && strings.Trim(tags[i+2].v[0], "0123456789") == "")
+	return !(peek(tags, i+1, tagTypeDelim) && tags[i+1].v[0] == "." &&
+		peek(tags, i+2, tagTypeText) && tags[i+2].v[0] != "" && strings.Trim(tags[i+2].v[0], "0123456789") == "")
 }
 
 // specialEpisode reports whether the tag at i is an 'SP' that may mark a
@@ -998,20 +1032,20 @@ func bareEpisode(tags []Tag, i int) bool {
 // nothing that was read as a tag. A hyphen there sets an artist apart from an
 // album ('Artist - Album SP Episode 1'), and in a bracket or between hyphens
 // the 'SP' is the format ('Album (SP) Episode 1', 'Album - SP - 01').
-func specialEpisode(tags []Tag, i int) bool {
+func specialEpisode(tags []nameTag, i int) bool {
 	plain := func(k int) bool {
-		return peek(tags, k, TagTypeDelim) && strings.Trim(tags[k].v[0], "._ ") == ""
+		return peek(tags, k, tagTypeDelim) && strings.Trim(tags[k].v[0], "._ ") == ""
 	}
-	if !tags[i].Is(TagTypeSource) || tags[i].v[0] != "SP" || !plain(i-1) || !peek(tags, i-2, TagTypeText) {
+	if !tags[i].Is(tagTypeSource) || tags[i].v[0] != "SP" || !plain(i-1) || !peek(tags, i-2, tagTypeText) {
 		return false
 	}
 	for k := i - 3; k >= 0; k-- {
-		if !plain(k) && !tags[k].Is(TagTypeText, TagTypeWhitespace, TagTypeMeta) {
+		if !plain(k) && !tags[k].Is(tagTypeText, tagTypeWhitespace, tagTypeMeta) {
 			return false
 		}
 	}
 	k := i + 1
-	if peek(tags, k, TagTypeDelim) && tags[k].v[0] == "/" && peek(tags, k+1, TagTypeText) {
+	if peek(tags, k, tagTypeDelim) && tags[k].v[0] == "/" && peek(tags, k+1, tagTypeText) {
 		k += 2
 	}
 	return plain(k) && k+1 < len(tags) && bareEpisode(tags, k+1)
@@ -1028,94 +1062,94 @@ func appendOnce(v []string, s string) []string {
 }
 
 // collect collects tags into the release.
-func (b *TagBuilder) collect(r *Release) {
+func (b *tagBuilder) collect(r *Release) {
 	// the series tags, which are read together
 	r.Numbering, r.numbered = r.numbering()
 	for i := 0; i < len(r.tags); i++ {
 		switch r.tags[i].typ {
-		case TagTypeText:
-		case TagTypePlatform:
+		case tagTypeText:
+		case tagTypePlatform:
 			if r.Platform == "" {
 				r.Platform = r.tags[i].Platform()
 			}
-		case TagTypeArch:
+		case tagTypeArch:
 			if r.Arch == "" {
 				r.Arch = r.tags[i].Arch()
 			}
-		case TagTypeSource:
+		case tagTypeSource:
 			if s := r.tags[i].Source(); preciser(r.Source, s) {
 				r.Source = Source(s)
 			}
-		case TagTypeResolution:
+		case tagTypeResolution:
 			if r.Resolution == "" {
 				r.Resolution = Resolution(r.tags[i].Resolution())
 			}
-		case TagTypeCollection:
+		case tagTypeCollection:
 			if r.Collection == "" {
 				r.Collection = r.tags[i].Collection()
 			}
-		case TagTypeDate:
+		case tagTypeDate:
 			r.Year, r.Month, r.Day = r.tags[i].Date()
 			r.YearEnd = r.tags[i].yearEnd()
-		case TagTypeVersion:
+		case tagTypeVersion:
 			if r.Version == "" {
 				r.Version = r.tags[i].Version()
 			}
-		case TagTypeDisc:
+		case tagTypeDisc:
 			if r.Disc == "" {
 				r.Disc = r.tags[i].Disc()
 			}
-		case TagTypeCodec:
+		case tagTypeCodec:
 			// appendOnce is kept to strings: as a generic it made the
 			// build of a long name a few percent slower
 			if c := Codec(r.tags[i].Codec()); !slices.Contains(r.Codec, c) {
 				r.Codec = append(r.Codec, c)
 			}
-		case TagTypeHDR:
+		case tagTypeHDR:
 			r.DynamicRange |= ParseDynamicRange(r.tags[i].HDR())
-		case TagTypeBitDepth:
+		case tagTypeBitDepth:
 			if r.BitDepth == "" {
 				r.BitDepth = r.tags[i].BitDepth()
 			}
-		case TagTypeFrameRate:
+		case tagTypeFrameRate:
 			if r.FrameRate == "" {
 				r.FrameRate = r.tags[i].FrameRate()
 			}
-		case TagTypeAudio:
+		case tagTypeAudio:
 			r.Audio = appendOnce(r.Audio, r.tags[i].Audio())
-		case TagTypeChannels:
+		case tagTypeChannels:
 			if r.Channels == "" {
 				r.Channels = r.tags[i].Channels()
 			}
-		case TagTypeOther:
+		case tagTypeOther:
 			r.Other = appendOnce(r.Other, r.tags[i].Other())
-		case TagTypeCut:
+		case tagTypeCut:
 			r.Cut = appendOnce(r.Cut, r.tags[i].Cut())
-		case TagTypeEdition:
+		case tagTypeEdition:
 			r.Edition = appendOnce(r.Edition, r.tags[i].Edition())
-		case TagTypeLanguage:
+		case tagTypeLanguage:
 			r.Language = appendOnce(r.Language, r.tags[i].Language())
-		case TagTypeSize:
+		case tagTypeSize:
 			if r.Size == "" {
 				r.Size = r.tags[i].Size()
 			}
-		case TagTypeRegion:
+		case tagTypeRegion:
 			if r.Region == "" {
 				r.Region = r.tags[i].Region()
 			}
-		case TagTypeContainer:
+		case tagTypeContainer:
 			if r.Container == "" {
 				r.Container = r.tags[i].Container()
 			}
-		case TagTypeGenre:
+		case tagTypeGenre:
 			if r.Genre == "" {
 				r.Genre = r.tags[i].Genre()
 			}
-		case TagTypeID:
+		case tagTypeID:
 			if r.ID == "" {
 				r.ID = r.tags[i].ID()
 			}
-		case TagTypeMeta:
+		case tagTypeMeta:
 			switch k, v := r.tags[i].Meta(); {
 			case k == "site" && r.Site == "":
 				r.Site = v
@@ -1128,7 +1162,7 @@ func (b *TagBuilder) collect(r *Release) {
 			default:
 				r.Meta = append(r.Meta, k+":"+v)
 			}
-		case TagTypeExt:
+		case tagTypeExt:
 			r.Ext = r.tags[i].Ext()
 		}
 	}
@@ -1148,7 +1182,7 @@ func (b *TagBuilder) collect(r *Release) {
 }
 
 // inspect inspects the release, returning its expected type.
-func (b *TagBuilder) inspect(r *Release, initial bool) Type {
+func (b *tagBuilder) inspect(r *Release, initial bool) Type {
 	if r.Type != Unknown {
 		return r.Type
 	}
@@ -1163,19 +1197,19 @@ func (b *TagBuilder) inspect(r *Release, initial bool) Type {
 	// none)
 	var app, series, season, episode, movie, video bool
 	for _, tag := range r.tags {
-		if tag.Is(TagTypeSeries) {
+		if tag.Is(tagTypeSeries) {
 			series = true
 			season = season || atoi(tag.val(1)) != 0
 			episode = episode || tag.val(2) != ""
 		}
-		video = video || (!tag.Is(TagTypeGroup) && tag.InfoType() == Movie)
+		video = video || (!tag.Is(tagTypeGroup) && tag.InfoType() == Movie)
 	}
 	for i := n; i > 0; i-- {
 		typ := r.tags[i-1].InfoType()
 		app, movie = app || typ == App, movie || typ == Movie
 		switch typ {
 		case Book, Game:
-			if typ == Game && r.tags[i-1].Is(TagTypeGroup, TagTypePlatform) &&
+			if typ == Game && r.tags[i-1].Is(tagTypeGroup, tagTypePlatform) &&
 				video && (series || r.Resolution != "" || (r.Year != 0 && r.Month != 0 && r.Day != 0)) {
 				continue
 			}
@@ -1201,14 +1235,14 @@ func (b *TagBuilder) inspect(r *Release, initial bool) Type {
 			// a resolution in place of the episode, only the disc or
 			// broadcast it came on still makes it music ('1080p.MBluRay'),
 			// not a word ('Mixed.Team.Final.1080p')
-			if series && r.Resolution != "" || video && (series || r.Resolution != "" && !r.tags[i-1].Is(TagTypeSource, TagTypeSize)) {
+			if series && r.Resolution != "" || video && (series || r.Resolution != "" && !r.tags[i-1].Is(tagTypeSource, tagTypeSize)) {
 				continue
 			}
 			// the disc is then the only source: a music source beside
 			// another one is a word of the title ('The.Cassette.2020.1080p.WEB',
 			// 'The.Vinyl.2020.1080p.WEB')
-			if r.Resolution != "" && r.tags[i-1].Is(TagTypeSource) && slices.ContainsFunc(r.tags, func(tag Tag) bool {
-				return tag.Is(TagTypeSource) && tag.InfoType() != Music
+			if r.Resolution != "" && r.tags[i-1].Is(tagTypeSource) && slices.ContainsFunc(r.tags, func(tag nameTag) bool {
+				return tag.Is(tagTypeSource) && tag.InfoType() != Music
 			}) {
 				continue
 			}
@@ -1240,17 +1274,17 @@ func (b *TagBuilder) inspect(r *Release, initial bool) Type {
 	// has only by chance ('- 05 [720p] [ES-EN-DE]')
 	for count, i := 0, n-1; i > 1 && !(series && r.Resolution != ""); i-- {
 		if r.tags[i-1].Is(
-			TagTypeDate,
-			TagTypeCodec,
-			TagTypeHDR,
-			TagTypeBitDepth,
-			TagTypeAudio,
-			TagTypeResolution,
-			TagTypeSource,
-			TagTypeLanguage,
+			tagTypeDate,
+			tagTypeCodec,
+			tagTypeHDR,
+			tagTypeBitDepth,
+			tagTypeAudio,
+			tagTypeResolution,
+			tagTypeSource,
+			tagTypeLanguage,
 		) &&
-			peek(r.tags, i-2, TagTypeDelim) && strings.HasSuffix(r.tags[i-2].Delim(), "-") &&
-			peek(r.tags, i, TagTypeDelim) && strings.HasPrefix(r.tags[i].Delim(), "-") {
+			peek(r.tags, i-2, tagTypeDelim) && strings.HasSuffix(r.tags[i-2].Delim(), "-") &&
+			peek(r.tags, i, tagTypeDelim) && strings.HasPrefix(r.tags[i].Delim(), "-") {
 			count++
 			if count > 1 {
 				return Music
@@ -1278,20 +1312,20 @@ func (b *TagBuilder) inspect(r *Release, initial bool) Type {
 }
 
 // specialDate handles special dates.
-func (b *TagBuilder) specialDate(r *Release) {
+func (b *tagBuilder) specialDate(r *Release) {
 	// on magazines, check prior to the date if there is a month listed
 	if r.Type == Magazine && r.Year != 0 && r.Month == 0 && r.Day == 0 {
 		// seek to prior text
 		i := r.dates[0] - 1
-		for ; i > 0 && r.tags[i].Is(TagTypeDelim); i-- {
+		for ; i > 0 && r.tags[i].Is(tagTypeDelim); i-- {
 		}
 		// reset tag to date if tag is text, and parses as month name
-		if i >= 0 && r.tags[i].Is(TagTypeText) {
+		if i >= 0 && r.tags[i].Is(tagTypeText) {
 			s := r.tags[i].Text()
 			if t, err := time.Parse("January", s); err == nil {
 				r.Month = int(t.Month())
 				year, month := strconv.Itoa(r.Year), strconv.Itoa(r.Month)
-				r.tags[i] = NewTag(TagTypeDate, nil, []byte(s), []byte(year), []byte(month), nil)
+				r.tags[i] = makeTag(tagTypeDate, nil, []byte(s), []byte(year), []byte(month), nil)
 				r.dates = append(r.dates, i)
 			}
 		}
@@ -1299,49 +1333,49 @@ func (b *TagBuilder) specialDate(r *Release) {
 }
 
 // unset unsets exclusive and other misrecognized tags on the release.
-func (b *TagBuilder) unset(r *Release) {
+func (b *tagBuilder) unset(r *Release) {
 	movieSeriesEpisodeMusicGame, grabSource := r.Type.Is(Movie, Series, Episode, Music, Game), false
 	for i := 0; i < len(r.tags); i++ {
 		// if source had been previously reset, save it
-		if grabSource && r.tags[i].Is(TagTypeSource) && r.Source == "" {
+		if grabSource && r.tags[i].Is(tagTypeSource) && r.Source == "" {
 			r.Source = Source(r.tags[i].Source())
 		}
 		ityp := r.tags[i].InfoType()
 		// reset exclusive tags
 		if ityp != r.Type && r.tags[i].Is(
-			TagTypePlatform,
-			TagTypeArch,
-			TagTypeSource,
-			TagTypeResolution,
-			TagTypeCollection,
-			TagTypeCodec,
-			TagTypeHDR,
-			TagTypeBitDepth,
-			TagTypeAudio,
-			TagTypeChannels,
-			TagTypeOther,
-			TagTypeCut,
-			TagTypeEdition,
-			TagTypeLanguage,
-			TagTypeSize,
-			TagTypeRegion,
-			TagTypeContainer,
-			TagTypeGenre,
-			TagTypeExt,
+			tagTypePlatform,
+			tagTypeArch,
+			tagTypeSource,
+			tagTypeResolution,
+			tagTypeCollection,
+			tagTypeCodec,
+			tagTypeHDR,
+			tagTypeBitDepth,
+			tagTypeAudio,
+			tagTypeChannels,
+			tagTypeOther,
+			tagTypeCut,
+			tagTypeEdition,
+			tagTypeLanguage,
+			tagTypeSize,
+			tagTypeRegion,
+			tagTypeContainer,
+			tagTypeGenre,
+			tagTypeExt,
 		) && r.tags[i].InfoExcl() {
 			switch typ, s := r.tags[i].TagType(), r.tags[i].Normalize(); {
-			case typ == TagTypePlatform && r.Platform == s && !slices.Contains(r.Other, "Strategy.Guide"):
-				r.Platform, r.tags[i] = "", r.tags[i].As(TagTypeText, nil)
-			case typ == TagTypeArch && r.Arch == s:
-				r.Arch, r.tags[i] = "", r.tags[i].As(TagTypeText, nil)
-			case typ == TagTypeSource && string(r.Source) == s:
+			case typ == tagTypePlatform && r.Platform == s && !slices.Contains(r.Other, "Strategy.Guide"):
+				r.Platform, r.tags[i] = "", r.tags[i].As(tagTypeText, nil)
+			case typ == tagTypeArch && r.Arch == s:
+				r.Arch, r.tags[i] = "", r.tags[i].As(tagTypeText, nil)
+			case typ == tagTypeSource && string(r.Source) == s:
 				// the source is then the next one in the name
-				r.Source, r.tags[i], grabSource = "", r.tags[i].As(TagTypeText, nil), true
-			case typ == TagTypeResolution && string(r.Resolution) == s:
-				r.Resolution, r.tags[i] = "", r.tags[i].As(TagTypeText, nil)
-			case typ == TagTypeCollection && r.Collection == s:
-				r.Collection, r.tags[i] = "", r.tags[i].As(TagTypeText, nil)
-			case typ == TagTypeCodec && slices.Contains(r.Codec, Codec(s)):
+				r.Source, r.tags[i], grabSource = "", r.tags[i].As(tagTypeText, nil), true
+			case typ == tagTypeResolution && string(r.Resolution) == s:
+				r.Resolution, r.tags[i] = "", r.tags[i].As(tagTypeText, nil)
+			case typ == tagTypeCollection && r.Collection == s:
+				r.Collection, r.tags[i] = "", r.tags[i].As(tagTypeText, nil)
+			case typ == tagTypeCodec && slices.Contains(r.Codec, Codec(s)):
 				// as remove does for the lists of strings
 				var v []Codec
 				for _, c := range r.Codec {
@@ -1349,57 +1383,57 @@ func (b *TagBuilder) unset(r *Release) {
 						v = append(v, c)
 					}
 				}
-				r.Codec, r.tags[i] = v, r.tags[i].As(TagTypeText, nil)
-			case typ == TagTypeHDR:
+				r.Codec, r.tags[i] = v, r.tags[i].As(tagTypeText, nil)
+			case typ == tagTypeHDR:
 				// a tag that is none of the formats is in no bit, and is
 				// still given back
-				r.tags[i] = r.tags[i].As(TagTypeText, nil)
+				r.tags[i] = r.tags[i].As(tagTypeText, nil)
 				r.DynamicRange = dropDynamicRange(r.DynamicRange, r.tags, ParseDynamicRange(s))
-			case typ == TagTypeBitDepth && r.BitDepth == s:
-				r.BitDepth, r.tags[i] = "", r.tags[i].As(TagTypeText, nil)
-			case typ == TagTypeAudio && slices.Contains(r.Audio, s):
-				r.Audio, r.tags[i] = remove(r.Audio, s), r.tags[i].As(TagTypeText, nil)
-			case typ == TagTypeChannels && r.Channels == s:
-				r.Channels, r.tags[i] = "", r.tags[i].As(TagTypeText, nil)
-			case typ == TagTypeOther && slices.Contains(r.Other, s):
-				r.Other, r.tags[i] = remove(r.Other, s), r.tags[i].As(TagTypeText, nil)
-			case typ == TagTypeCut && slices.Contains(r.Cut, s):
-				r.Cut, r.tags[i] = remove(r.Cut, s), r.tags[i].As(TagTypeText, nil)
-			case typ == TagTypeEdition && slices.Contains(r.Edition, s):
-				r.Edition, r.tags[i] = remove(r.Edition, s), r.tags[i].As(TagTypeText, nil)
-			case typ == TagTypeLanguage && slices.Contains(r.Language, s):
-				r.Language, r.tags[i] = remove(r.Language, s), r.tags[i].As(TagTypeText, nil)
-			case typ == TagTypeSize && r.Size == s:
-				r.Size, r.tags[i] = "", r.tags[i].As(TagTypeText, nil)
-			case typ == TagTypeRegion && r.Region == s:
-				r.Region, r.tags[i] = "", r.tags[i].As(TagTypeText, nil)
-			case typ == TagTypeContainer && r.Container == s:
-				r.Container, r.tags[i] = "", r.tags[i].As(TagTypeText, nil)
-			case typ == TagTypeGenre && r.Genre == s:
-				r.Genre, r.tags[i] = "", r.tags[i].As(TagTypeText, nil)
-			case typ == TagTypeExt && r.Ext == s:
-				r.Ext, r.tags[i] = "", r.tags[i].As(TagTypeText, nil)
+			case typ == tagTypeBitDepth && r.BitDepth == s:
+				r.BitDepth, r.tags[i] = "", r.tags[i].As(tagTypeText, nil)
+			case typ == tagTypeAudio && slices.Contains(r.Audio, s):
+				r.Audio, r.tags[i] = remove(r.Audio, s), r.tags[i].As(tagTypeText, nil)
+			case typ == tagTypeChannels && r.Channels == s:
+				r.Channels, r.tags[i] = "", r.tags[i].As(tagTypeText, nil)
+			case typ == tagTypeOther && slices.Contains(r.Other, s):
+				r.Other, r.tags[i] = remove(r.Other, s), r.tags[i].As(tagTypeText, nil)
+			case typ == tagTypeCut && slices.Contains(r.Cut, s):
+				r.Cut, r.tags[i] = remove(r.Cut, s), r.tags[i].As(tagTypeText, nil)
+			case typ == tagTypeEdition && slices.Contains(r.Edition, s):
+				r.Edition, r.tags[i] = remove(r.Edition, s), r.tags[i].As(tagTypeText, nil)
+			case typ == tagTypeLanguage && slices.Contains(r.Language, s):
+				r.Language, r.tags[i] = remove(r.Language, s), r.tags[i].As(tagTypeText, nil)
+			case typ == tagTypeSize && r.Size == s:
+				r.Size, r.tags[i] = "", r.tags[i].As(tagTypeText, nil)
+			case typ == tagTypeRegion && r.Region == s:
+				r.Region, r.tags[i] = "", r.tags[i].As(tagTypeText, nil)
+			case typ == tagTypeContainer && r.Container == s:
+				r.Container, r.tags[i] = "", r.tags[i].As(tagTypeText, nil)
+			case typ == tagTypeGenre && r.Genre == s:
+				r.Genre, r.tags[i] = "", r.tags[i].As(tagTypeText, nil)
+			case typ == tagTypeExt && r.Ext == s:
+				r.Ext, r.tags[i] = "", r.tags[i].As(tagTypeText, nil)
 			}
-		} else if !movieSeriesEpisodeMusicGame && r.tags[i].Is(TagTypeSource) && ityp.Is(Movie, Series, Episode) {
+		} else if !movieSeriesEpisodeMusicGame && r.tags[i].Is(tagTypeSource) && ityp.Is(Movie, Series, Episode) {
 			// reset movie/series/episode source tags
 			if string(r.Source) == r.tags[i].Normalize() {
 				r.Source = ""
 			}
-			r.tags[i], grabSource = r.tags[i].As(TagTypeText, nil), true
-		} else if !movieSeriesEpisodeMusicGame && r.tags[i].Is(TagTypeChannels) {
-			r.tags[i], r.Channels = r.tags[i].As(TagTypeText, nil), ""
+			r.tags[i], grabSource = r.tags[i].As(tagTypeText, nil), true
+		} else if !movieSeriesEpisodeMusicGame && r.tags[i].Is(tagTypeChannels) {
+			r.tags[i], r.Channels = r.tags[i].As(tagTypeText, nil), ""
 		}
 	}
 }
 
 // dropDynamicRange removes format f from d unless a hdr tag left in tags
 // still gives it, as two tags can spell one format ('DV' and 'DoVi').
-func dropDynamicRange(d DynamicRange, tags []Tag, f DynamicRange) DynamicRange {
+func dropDynamicRange(d DynamicRange, tags []nameTag, f DynamicRange) DynamicRange {
 	if f == 0 {
 		return d
 	}
 	for _, tag := range tags {
-		if tag.Is(TagTypeHDR) && ParseDynamicRange(tag.HDR()) == f {
+		if tag.Is(tagTypeHDR) && ParseDynamicRange(tag.HDR()) == f {
 			return d
 		}
 	}
@@ -1424,7 +1458,7 @@ func isRemux(s string) bool {
 // 2160p Remux DoVi HEVC-GRP' a UHD BluRay), as Radarr and Sonarr read a remux
 // as a BluRay. The other disc with a 1080p video, the HD DVD, is named as one
 // ('1080p HD-DVD Remux'), and a source written in the name is left as it is.
-func (b *TagBuilder) remuxSource(r *Release) {
+func (b *tagBuilder) remuxSource(r *Release) {
 	if r.Source != "" || !r.Type.Is(Movie, Series, Episode) || !slices.ContainsFunc(r.Other, isRemux) {
 		return
 	}
@@ -1437,7 +1471,7 @@ func (b *TagBuilder) remuxSource(r *Release) {
 }
 
 // titles sets the titles for the release.
-func (b *TagBuilder) titles(r *Release) int {
+func (b *tagBuilder) titles(r *Release) int {
 	var f func(*Release) int
 	var aka bool
 	switch r.Type {
@@ -1502,14 +1536,14 @@ func splitAKA(s string) (string, []string) {
 }
 
 // movieTitles sets the titles for movies.
-func (b *TagBuilder) movieTitles(r *Release) int {
+func (b *tagBuilder) movieTitles(r *Release) int {
 	i, from, to := b.yearTitles(r)
 	if from == to {
 		return b.unitTitle(r, i)
 	}
 	// the subtitle is used. any text passed over in front of it is not
 	for ; i < from; i++ {
-		if r.tags[i].Is(TagTypeText) {
+		if r.tags[i].Is(tagTypeText) {
 			r.unused = append(r.unused, i)
 		}
 	}
@@ -1519,10 +1553,10 @@ func (b *TagBuilder) movieTitles(r *Release) int {
 // yearTitles sets the title, and the subtitle from the text between a date
 // and the resolution. Returns the position after the title, and the start and
 // end of the subtitle, which are the same when there is none.
-func (b *TagBuilder) yearTitles(r *Release) (int, int, int) {
+func (b *tagBuilder) yearTitles(r *Release) (int, int, int) {
 	var pos int
 	// seek to text
-	for ; pos < len(r.tags) && !r.tags[pos].Is(TagTypeText); pos++ {
+	for ; pos < len(r.tags) && !r.tags[pos].Is(tagTypeText); pos++ {
 	}
 	start := b.skipped(r, pos)
 	var offset int
@@ -1530,13 +1564,13 @@ func (b *TagBuilder) yearTitles(r *Release) (int, int, int) {
 	// a year in parentheses with the title after it is a word of the title
 	// ('(2001)A Space Odyssey(1961)', '(2001) A Space Odyssey (1968)',
 	// '(2001).A.Space.Odyssey.(1968)')
-	if offset == 1 && start+2 < len(r.tags) && r.tags[start].Retyped() && r.tags[start].Prev() == TagTypeDate &&
-		r.tags[start+1].Is(TagTypeDelim) && strings.TrimRight(r.tags[start+1].Delim(), "._ ") == ")" && r.tags[start+2].Is(TagTypeText) {
-		s, n := b.title(r.tags[start+2:], r.path, TagTypeText)
+	if offset == 1 && start+2 < len(r.tags) && r.tags[start].Retyped() && r.tags[start].Prev() == tagTypeDate &&
+		r.tags[start+1].Is(tagTypeDelim) && strings.TrimRight(r.tags[start+1].Delim(), "._ ") == ")" && r.tags[start+2].Is(tagTypeText) {
+		s, n := b.title(r.tags[start+2:], r.path, tagTypeText)
 		r.Title, offset = r.Title+" "+s, offset+1+n
 	}
 	// seek date
-	for pos = 0; pos < len(r.tags) && !r.tags[pos].Is(TagTypeDate); pos++ {
+	for pos = 0; pos < len(r.tags) && !r.tags[pos].Is(tagTypeDate); pos++ {
 	}
 	// check date position
 	date := pos
@@ -1544,14 +1578,14 @@ func (b *TagBuilder) yearTitles(r *Release) (int, int, int) {
 		return b.boxTitle(r, start, offset), 0, 0
 	}
 	// seek resolution
-	for pos = 0; pos < len(r.tags) && !r.tags[pos].Is(TagTypeResolution); pos++ {
+	for pos = 0; pos < len(r.tags) && !r.tags[pos].Is(tagTypeResolution); pos++ {
 	}
 	resolution := pos
 	// with no resolution, the first source or codec after the date ends the
 	// subtitle ('Event.2020.Final.A.vs.B.HDTV.x264-GRP')
 	var noResolution bool
 	if resolution == len(r.tags) {
-		for pos = date + 1; pos < len(r.tags) && !r.tags[pos].Is(TagTypeSource, TagTypeCodec); pos++ {
+		for pos = date + 1; pos < len(r.tags) && !r.tags[pos].Is(tagTypeSource, tagTypeCodec); pos++ {
 		}
 		resolution, noResolution = pos, true
 	}
@@ -1575,21 +1609,21 @@ func (b *TagBuilder) yearTitles(r *Release) (int, int, int) {
 			break
 		}
 	}
-	for ; end > date+1 && !r.tags[end-1].Is(TagTypeText, TagTypeCut, TagTypeEdition, TagTypeSeries); end-- {
+	for ; end > date+1 && !r.tags[end-1].Is(tagTypeText, tagTypeCut, tagTypeEdition, tagTypeSeries); end-- {
 	}
-	if end == date+1 || r.tags[end-1].Is(TagTypeSeries) {
+	if end == date+1 || r.tags[end-1].Is(tagTypeSeries) {
 		end = resolution - 1
 	}
 	end++
 	for pos = date + 1; pos < len(r.tags) && hasSubtitle && pos < end; pos++ {
-		hasSubtitle = hasSubtitle && r.tags[pos].Is(TagTypeDelim, TagTypeText, TagTypeCut, TagTypeEdition, TagTypeLanguage)
+		hasSubtitle = hasSubtitle && r.tags[pos].Is(tagTypeDelim, tagTypeText, tagTypeCut, tagTypeEdition, tagTypeLanguage)
 	}
 	// capture subtitle
 	var from, to int
 	if hasSubtitle {
 		var depth int
-		for pos = date + 1; pos < len(r.tags) && !r.tags[pos].Is(TagTypeText, TagTypeCut, TagTypeEdition); pos++ {
-			if r.tags[pos].Is(TagTypeDelim) {
+		for pos = date + 1; pos < len(r.tags) && !r.tags[pos].Is(tagTypeText, tagTypeCut, tagTypeEdition); pos++ {
+			if r.tags[pos].Is(tagTypeDelim) {
 				depth = bracketDepth(r.tags[pos].Delim(), depth)
 			}
 		}
@@ -1604,8 +1638,8 @@ func (b *TagBuilder) yearTitles(r *Release) (int, int, int) {
 			// does not exist ('Show.2023.02.29.HDTV'), and neither are cut
 			// and edition tags with no text beside them, which are in Cut
 			// and Edition ('Movie.2013.Extended.Cut.1080p')
-			if s, n := b.title(r.tags[pos:end-1], r.path, TagTypeText, TagTypeCut, TagTypeEdition); strings.ContainsFunc(s, unicode.IsLetter) &&
-				slices.ContainsFunc(r.tags[pos:pos+n], func(tag Tag) bool { return tag.Is(TagTypeText) }) {
+			if s, n := b.title(r.tags[pos:end-1], r.path, tagTypeText, tagTypeCut, tagTypeEdition); strings.ContainsFunc(s, unicode.IsLetter) &&
+				slices.ContainsFunc(r.tags[pos:pos+n], func(tag nameTag) bool { return tag.Is(tagTypeText) }) {
 				r.Subtitle, from, to = s, pos, pos+n
 			}
 		}
@@ -1618,17 +1652,17 @@ func (b *TagBuilder) yearTitles(r *Release) (int, int, int) {
 }
 
 // boxTitle sets the titles for boxes.
-func (b *TagBuilder) boxTitle(r *Release, start, offset int) int {
+func (b *tagBuilder) boxTitle(r *Release, start, offset int) int {
 	n := start + offset
-	if n == len(r.tags) || n <= 0 || r.Disc == "" || !r.tags[n].Is(TagTypeCut, TagTypeEdition) {
+	if n == len(r.tags) || n <= 0 || r.Disc == "" || !r.tags[n].Is(tagTypeCut, tagTypeEdition) {
 		return n
 	}
 	// check previous 4 words for 'the' and where NOT start of last text block
 	for pos := n - 1; pos > start+1 && pos > n-8 && pos > 0; pos-- {
 		if MustNormalize(r.tags[pos-1].Text()) == "the" {
-			prefix, _ := b.title(r.tags[pos-1:n], r.path, TagTypeText)
+			prefix, _ := b.title(r.tags[pos-1:n], r.path, tagTypeText)
 			// consume remaining text, cut, edition
-			suffix, offset := b.title(r.tags[n:], r.path, TagTypeText, TagTypeCut, TagTypeEdition)
+			suffix, offset := b.title(r.tags[n:], r.path, tagTypeText, tagTypeCut, tagTypeEdition)
 			// reform title, subtitle
 			r.Title = strings.TrimRightFunc(strings.TrimSuffix(r.Title, prefix), isTitleTrimDelim)
 			r.Subtitle = prefix + " " + strings.TrimRightFunc(suffix, isBreakDelim)
@@ -1639,21 +1673,21 @@ func (b *TagBuilder) boxTitle(r *Release, start, offset int) int {
 }
 
 // episodeTitles sets the titles for episodes.
-func (b *TagBuilder) episodeTitles(r *Release) int {
+func (b *tagBuilder) episodeTitles(r *Release) int {
 	// scan title
 	pos, from, to := b.yearTitles(r)
-	typ := TagTypeSeries
+	typ := tagTypeSeries
 	if r.Month != 0 && r.Day != 0 {
-		typ = TagTypeDate
+		typ = tagTypeDate
 	}
 	// an episode that is an extra and nothing else has its title behind the
 	// word that says so ('Title - ED1 - Starry Wish')
-	if typ == TagTypeSeries && !slices.ContainsFunc(r.tags, func(tag Tag) bool { return tag.Is(TagTypeSeries) }) {
+	if typ == tagTypeSeries && !slices.ContainsFunc(r.tags, func(tag nameTag) bool { return tag.Is(tagTypeSeries) }) {
 		return b.unitTitle(r, pos)
 	}
 	// seek text after date/series, collecting any skipped text
 	for ; pos < len(r.tags) && !r.tags[pos].Is(typ); pos++ {
-		if r.tags[pos].Is(TagTypeText) {
+		if r.tags[pos].Is(tagTypeText) {
 			r.unused = append(r.unused, pos)
 		}
 	}
@@ -1670,7 +1704,7 @@ func (b *TagBuilder) episodeTitles(r *Release) int {
 			return pos
 		}
 		for ; pos < from; pos++ {
-			if r.tags[pos].Is(TagTypeText) {
+			if r.tags[pos].Is(tagTypeText) {
 				r.unused = append(r.unused, pos)
 			}
 		}
@@ -1684,32 +1718,32 @@ func (b *TagBuilder) episodeTitles(r *Release) int {
 	// be before any codec, audio tag
 	var depth int
 	for pos++; pos < len(r.tags) && r.tags[pos].Is(
-		TagTypeDelim,
-		TagTypeSource,
-		TagTypeResolution,
-		TagTypeCollection,
-		TagTypeDate,
-		TagTypeSeries,
-		TagTypeVersion,
-		TagTypeDisc,
-		TagTypeOther,
-		TagTypeCut,
-		TagTypeEdition,
-		TagTypeLanguage,
-		TagTypeContainer,
+		tagTypeDelim,
+		tagTypeSource,
+		tagTypeResolution,
+		tagTypeCollection,
+		tagTypeDate,
+		tagTypeSeries,
+		tagTypeVersion,
+		tagTypeDisc,
+		tagTypeOther,
+		tagTypeCut,
+		tagTypeEdition,
+		tagTypeLanguage,
+		tagTypeContainer,
 	); pos++ {
-		if r.tags[pos].Is(TagTypeDelim) {
+		if r.tags[pos].Is(tagTypeDelim) {
 			depth = bracketDepth(r.tags[pos].Delim(), depth)
 		}
 	}
 	// check at text tag
-	if pos == len(r.tags) || !r.tags[pos].Is(TagTypeText) {
+	if pos == len(r.tags) || !r.tags[pos].Is(tagTypeText) {
 		return kept(pos)
 	}
 	// the first text after a '+' lists what else the release holds ('S01-04 +
 	// OVAs', 'Season 01-25+Movies+Specials', 'S01 1080p + Specials'), and is
 	// not a title
-	if r.tags[pos-1].Is(TagTypeDelim) && strings.Contains(r.tags[pos-1].Delim(), "+") {
+	if r.tags[pos-1].Is(tagTypeDelim) && strings.Contains(r.tags[pos-1].Delim(), "+") {
 		return kept(pos)
 	}
 	// text inside a bracket that opened after the episode is a block of tags
@@ -1720,15 +1754,15 @@ func (b *TagBuilder) episodeTitles(r *Release) int {
 		return kept(pos)
 	}
 	var offset int
-	r.Subtitle, offset = b.title(r.tags[pos:], r.path, TagTypeText)
+	r.Subtitle, offset = b.title(r.tags[pos:], r.path, tagTypeText)
 	// the title of a daily episode can name the season, which stays the
 	// season and is also a word of the title ('Show.2024.05.06.Tournament.
 	// Season.40.720p' is 'Tournament Season 40' of season 40). A range or a
 	// list of seasons ('Seasons.1-2'), or a season with another series tag
 	// after it ('Season.1.Episode.5'), is numbering and ends the title
-	for typ == TagTypeDate && r.Subtitle != "" {
+	for typ == tagTypeDate && r.Subtitle != "" {
 		j := pos + offset
-		if j >= len(r.tags) || !r.tags[j].Is(TagTypeSeries) || r.tags[j].wroteEpisode() {
+		if j >= len(r.tags) || !r.tags[j].Is(tagTypeSeries) || r.tags[j].wroteEpisode() {
 			break
 		}
 		v := r.tags[j].val(0)
@@ -1736,20 +1770,20 @@ func (b *TagBuilder) episodeTitles(r *Release) int {
 			break
 		}
 		k := j + 1
-		for k < len(r.tags) && r.tags[k].Is(TagTypeDelim) {
+		for k < len(r.tags) && r.tags[k].Is(tagTypeDelim) {
 			k++
 		}
-		if k < len(r.tags) && r.tags[k].Is(TagTypeSeries) {
+		if k < len(r.tags) && r.tags[k].Is(tagTypeSeries) {
 			break
 		}
-		rest, n := b.title(r.tags[j+1:], r.path, TagTypeText)
+		rest, n := b.title(r.tags[j+1:], r.path, tagTypeText)
 		r.Subtitle += " " + strings.Map(func(c rune) rune {
 			if c == '.' || c == '_' || c == '-' {
 				return ' '
 			}
 			return c
 		}, v)
-		if offset = j + 1 - pos; !slices.ContainsFunc(r.tags[j+1:j+1+n], func(tag Tag) bool { return tag.Is(TagTypeText) }) {
+		if offset = j + 1 - pos; !slices.ContainsFunc(r.tags[j+1:j+1+n], func(tag nameTag) bool { return tag.Is(tagTypeText) }) {
 			break
 		}
 		r.Subtitle, offset = r.Subtitle+" "+rest, j+1+n-pos
@@ -1758,7 +1792,7 @@ func (b *TagBuilder) episodeTitles(r *Release) int {
 }
 
 // musicTitles sets the titles for music.
-func (b *TagBuilder) musicTitles(r *Release) int {
+func (b *tagBuilder) musicTitles(r *Release) int {
 	var i int
 	r.Title, i = b.mixTitle(r, 0)
 	// split artist, title
@@ -1769,8 +1803,8 @@ func (b *TagBuilder) musicTitles(r *Release) int {
 		}
 	}
 	// Artist - Discography
-	if r.Artist == "" && r.Title != "" && peek(r.tags[:r.end], i, TagTypeOther) && r.tags[i].Other() == "Discography" &&
-		peek(r.tags, i-1, TagTypeDelim) && strings.Contains(r.tags[i-1].Delim(), "-") {
+	if r.Artist == "" && r.Title != "" && peek(r.tags[:r.end], i, tagTypeOther) && r.tags[i].Other() == "Discography" &&
+		peek(r.tags, i-1, tagTypeDelim) && strings.Contains(r.tags[i-1].Delim(), "-") {
 		r.Artist, r.Title, i = r.Title, r.tags[i].Text(), i+1
 	}
 	// check if date was skipped / at end
@@ -1798,7 +1832,7 @@ func (b *TagBuilder) musicTitles(r *Release) int {
 		// capture subtitle after '(', '__', '-', or '~'
 		if r.Subtitle == "" &&
 			(strings.HasSuffix(s, "(") || s == "__" || strings.ContainsAny(s, "-~")) &&
-			peek(r.tags[:r.end], i+1, TagTypeText) {
+			peek(r.tags[:r.end], i+1, tagTypeText) {
 			r.Subtitle, i = b.mixTitle(r, i+1)
 		}
 	}
@@ -1815,54 +1849,54 @@ func (b *TagBuilder) musicTitles(r *Release) int {
 }
 
 // mixTitle returns the mix title.
-func (b *TagBuilder) mixTitle(r *Release, i int) (string, int) {
+func (b *tagBuilder) mixTitle(r *Release, i int) (string, int) {
 	start := min(b.start(r, i), len(r.tags))
-	for i = start; i < r.end && r.tags[i].Is(TagTypeDelim, TagTypeText, TagTypeOther); i++ {
-		if r.tags[i].Is(TagTypeOther) && r.tags[i].Other() != "REMiX" {
+	for i = start; i < r.end && r.tags[i].Is(tagTypeDelim, tagTypeText, tagTypeOther); i++ {
+		if r.tags[i].Is(tagTypeOther) && r.tags[i].Other() != "REMiX" {
 			break
 		}
 	}
-	title, offset := b.title(r.tags[start:i], r.path, TagTypeText, TagTypeOther)
+	title, offset := b.title(r.tags[start:i], r.path, tagTypeText, tagTypeOther)
 	return title, start + offset
 }
 
 // checkDate checks if i is at end of tags, and skips a date tag if present.
-func (b *TagBuilder) checkDate(r *Release, i int) (int, bool, bool) {
+func (b *tagBuilder) checkDate(r *Release, i int) (int, bool, bool) {
 	// bail if at end
 	if i == r.end {
 		return i, false, false
 	}
 	// skip a date in middle, such as Artist (2003) - Title
 	var skipped bool
-	if r.tags[i].Is(TagTypeDate) {
+	if r.tags[i].Is(tagTypeDate) {
 		i, skipped = i+1, true
 	}
 	// bail if not a delim
-	if i == r.end || !r.tags[i].Is(TagTypeDelim) {
+	if i == r.end || !r.tags[i].Is(tagTypeDelim) {
 		return i, skipped, false
 	}
 	return i, skipped, true
 }
 
 // bookTitles sets the titles for books.
-func (b *TagBuilder) bookTitles(r *Release) int {
+func (b *tagBuilder) bookTitles(r *Release) int {
 	var s string
 	var pos, offset int
 	for ; pos < len(r.tags); pos += offset {
 		// seek to text
-		for ; pos < len(r.tags) && !r.tags[pos].Is(TagTypeText, TagTypePlatform, TagTypeArch, TagTypeOther, TagTypeRegion); pos++ {
+		for ; pos < len(r.tags) && !r.tags[pos].Is(tagTypeText, tagTypePlatform, tagTypeArch, tagTypeOther, tagTypeRegion); pos++ {
 		}
 		if pos == len(r.tags) {
 			break
 		}
-		switch isOther := r.tags[pos].Is(TagTypeOther); {
+		switch isOther := r.tags[pos].Is(tagTypeOther); {
 		case isOther && r.tags[pos].InfoType() != Book:
 			offset = 1
 			continue
 		case isOther && r.tags[pos].Other() == "Strategy.Guide":
 			s, offset = strings.ReplaceAll(r.tags[pos].Text(), ".", " "), 2
 		default:
-			s, offset = b.title(r.tags[pos:], r.path, TagTypeText, TagTypePlatform, TagTypeArch, TagTypeRegion)
+			s, offset = b.title(r.tags[pos:], r.path, tagTypeText, tagTypePlatform, tagTypeArch, tagTypeRegion)
 		}
 		if r.Title != "" && s != "" {
 			r.Title += " "
@@ -1898,21 +1932,21 @@ func (b *TagBuilder) bookTitles(r *Release) int {
 }
 
 // appTitle sets the an app title.
-func (b *TagBuilder) appTitle(r *Release) int {
+func (b *tagBuilder) appTitle(r *Release) int {
 	// seek to text
 	var pos int
-	for pos = 0; pos < len(r.tags) && !r.tags[pos].Is(TagTypeText, TagTypeDate); pos++ {
+	for pos = 0; pos < len(r.tags) && !r.tags[pos].Is(tagTypeText, tagTypeDate); pos++ {
 	}
 	var offset int
-	r.Title, offset = b.title(r.tags[pos:], r.path, TagTypeText, TagTypeDate)
+	r.Title, offset = b.title(r.tags[pos:], r.path, tagTypeText, tagTypeDate)
 	return pos + offset
 }
 
 // defaultTitle sets the default title.
-func (b *TagBuilder) defaultTitle(r *Release) int {
+func (b *tagBuilder) defaultTitle(r *Release) int {
 	// seek to text
 	var pos int
-	for pos = 0; pos < len(r.tags) && !r.tags[pos].Is(TagTypeText); pos++ {
+	for pos = 0; pos < len(r.tags) && !r.tags[pos].Is(tagTypeText); pos++ {
 	}
 	pos = b.skipped(r, pos)
 	var offset int
@@ -1927,10 +1961,10 @@ func (b *TagBuilder) defaultTitle(r *Release) int {
 // it has none ('Some Show/Some.Show.S01E01.1080p.WEB.x264-GRP'): a release
 // name does not change how it writes its spaces at a slash. In a release name
 // the slash is part of the title ('Fate/Zero S01 1080p', 'Face/Off 1997').
-func isPath(tags []Tag) bool {
+func isPath(tags []nameTag) bool {
 	for _, tag := range slices.Backward(tags) {
-		if !tag.Is(TagTypeWhitespace) {
-			if tag.Is(TagTypeExt) {
+		if !tag.Is(tagTypeWhitespace) {
+			if tag.Is(tagTypeExt) {
 				return true
 			}
 			break
@@ -1939,16 +1973,16 @@ func isPath(tags []Tag) bool {
 	// the spaces that set a meta tag apart from the name are not spaces
 	// between its words ('[Group] Fate/Zero.S01E01.1080p' is no path, and
 	// 'Some Show/Some.Show.S01E01.1080p [ABCD1234]' is one)
-	space := func(tags []Tag) bool {
+	space := func(tags []nameTag) bool {
 		for i, tag := range tags {
-			if !tag.Is(TagTypeDelim, TagTypeWhitespace) {
+			if !tag.Is(tagTypeDelim, tagTypeWhitespace) {
 				continue
 			}
 			d := tag.v[0]
-			if peek(tags, i-1, TagTypeMeta) {
+			if peek(tags, i-1, tagTypeMeta) {
 				d = strings.TrimLeft(d, "\t\n\f\r ")
 			}
-			if peek(tags, i+1, TagTypeMeta) {
+			if peek(tags, i+1, tagTypeMeta) {
 				d = strings.TrimRight(d, "\t\n\f\r ")
 			}
 			if strings.ContainsRune(d, ' ') {
@@ -1958,7 +1992,7 @@ func isPath(tags []Tag) bool {
 		return false
 	}
 	for i, tag := range slices.Backward(tags) {
-		if tag.Is(TagTypeDelim) && strings.ContainsRune(tag.v[0], '/') {
+		if tag.Is(tagTypeDelim) && strings.ContainsRune(tag.v[0], '/') {
 			return space(tags[:i]) && !space(tags[i+1:])
 		}
 	}
@@ -1968,14 +2002,14 @@ func isPath(tags []Tag) bool {
 // title finds all text in tags, stopping when encountering a non-space
 // delimiter, returning the title and ending position. path is whether the
 // name is a file path, where a slash separates folders.
-func (b *TagBuilder) title(tags []Tag, path bool, types ...TagType) (string, int) {
+func (b *tagBuilder) title(tags []nameTag, path bool, types ...tagType) (string, int) {
 	return b.titleOf(tags, path, false, types...)
 }
 
 // titleOf is title for a name that sets its words apart with spaces or not.
 // decimal says that it does, so that a dot between two numbers is the point
 // of a decimal and no separator ('Evangelion 3.33 You Can (Not) Redo').
-func (b *TagBuilder) titleOf(tags []Tag, path, decimal bool, types ...TagType) (string, int) {
+func (b *tagBuilder) titleOf(tags []nameTag, path, decimal bool, types ...tagType) (string, int) {
 	var v []string
 	var i int
 loop:
@@ -1983,15 +2017,15 @@ loop:
 		switch {
 		case tags[i].Is(types...):
 			v = append(v, tags[i].TextReplace(".", " ", -1))
-		case tags[i].Is(TagTypeDelim):
+		case tags[i].Is(tagTypeDelim):
 			s := tags[i].Delim()
 			// the dot of a file extension is no part of the name, nor of
 			// the delimiter in front of it ('Title..mkv' reads as 'Title.')
-			if peek(tags, i+1, TagTypeExt) {
+			if peek(tags, i+1, tagTypeExt) {
 				s = strings.TrimSuffix(s, ".")
 			}
 			switch {
-			case s == "/" && !path && i != 0 && tags[i-1].Is(types...) && !tags[i-1].Was(TagTypeSource) && i+1 < len(tags) && tags[i+1].Is(types...):
+			case s == "/" && !path && i != 0 && tags[i-1].Is(types...) && !tags[i-1].Was(tagTypeSource) && i+1 < len(tags) && tags[i+1].Is(types...):
 				// a slash between two words is part of the title of a release
 				// ('Fate/strange Fake S01', 'Face/Off 1997', 'AC/DC - Album'),
 				// and is kept as written. In a path it separates folders ('Show/Show.S01E06.mkv'), one
@@ -2052,11 +2086,11 @@ loop:
 // A name that opens with a bracket or numbers its episode with no season is
 // not read that way, as there the parentheses hold another name for the show
 // ('[Group] Show - 09 (Other Name) 1080p').
-func parenTitle(tags []Tag, i int) bool {
+func parenTitle(tags []nameTag, i int) bool {
 	var first int
-	for ; first < i && tags[first].Is(TagTypeWhitespace); first++ {
+	for ; first < i && tags[first].Is(tagTypeWhitespace); first++ {
 	}
-	if tags[first].Is(TagTypeMeta) || tags[first].Is(TagTypeDelim) && strings.ContainsAny(tags[first].v[0], "[({") {
+	if tags[first].Is(tagTypeMeta) || tags[first].Is(tagTypeDelim) && strings.ContainsAny(tags[first].v[0], "[({") {
 		return false
 	}
 	if !strings.HasSuffix(tags[i-1].v[0], "(") {
@@ -2064,20 +2098,20 @@ func parenTitle(tags []Tag, i int) bool {
 	}
 	// the episode in front
 	ep := i - 1
-	for ; ep > 0 && !tags[ep].Is(TagTypeSeries, TagTypeDate); ep-- {
+	for ; ep > 0 && !tags[ep].Is(tagTypeSeries, tagTypeDate); ep-- {
 	}
-	if tags[ep].Is(TagTypeSeries) && (tags[ep].v[1] == "" || !tags[ep].wroteEpisode()) {
+	if tags[ep].Is(tagTypeSeries) && (tags[ep].v[1] == "" || !tags[ep].wroteEpisode()) {
 		return false
 	}
 	// seek the closing parenthesis
 	var letter bool
-	for ; i < len(tags) && !(tags[i].Is(TagTypeDelim) && strings.ContainsAny(tags[i].v[0], "()[]{}")); i++ {
+	for ; i < len(tags) && !(tags[i].Is(tagTypeDelim) && strings.ContainsAny(tags[i].v[0], "()[]{}")); i++ {
 		// a word that was read as a tag is not a word of a title, which the
 		// year of '(2022 Airing)' is when another year follows
-		if !tags[i].Is(TagTypeDelim) && (!tags[i].Is(TagTypeText) || tags[i].Retyped()) {
+		if !tags[i].Is(tagTypeDelim) && (!tags[i].Is(tagTypeText) || tags[i].Retyped()) {
 			return false
 		}
-		letter = letter || tags[i].Is(TagTypeText) && strings.ContainsFunc(tags[i].v[0], unicode.IsLetter)
+		letter = letter || tags[i].Is(tagTypeText) && strings.ContainsFunc(tags[i].v[0], unicode.IsLetter)
 	}
 	// a tag follows, set off from the parenthesis
 	if !letter || i >= len(tags)-1 {
@@ -2086,7 +2120,7 @@ func parenTitle(tags []Tag, i int) bool {
 	if d := tags[i].v[0]; len(d) < 2 || d[0] != ')' || strings.ContainsAny(d[1:], "()[]{}") {
 		return false
 	}
-	return !tags[i+1].Is(TagTypeText, TagTypeDelim, TagTypeWhitespace, TagTypeMeta, TagTypeGroup, TagTypeExt)
+	return !tags[i+1].Is(tagTypeText, tagTypeDelim, tagTypeWhitespace, tagTypeMeta, tagTypeGroup, tagTypeExt)
 }
 
 // bracketDepth returns how many brackets are open after delim, when depth were
@@ -2105,10 +2139,10 @@ func bracketDepth(delim string, depth int) int {
 
 // unused sets the unused text on the release, and reads the group and the
 // checksum that may be among it, and the words in front of the group.
-func (b *TagBuilder) unused(r *Release, i int) {
+func (b *tagBuilder) unused(r *Release, i int) {
 	// collect
 	for ; i < len(r.tags); i++ {
-		if r.tags[i].Is(TagTypeText) {
+		if r.tags[i].Is(tagTypeText) {
 			r.unused = append(r.unused, i)
 		}
 	}
@@ -2127,8 +2161,8 @@ func (b *TagBuilder) unused(r *Release, i int) {
 	for k := len(r.unused) - 1; r.Sum == "" && k >= 0; k-- {
 		j := r.unused[k]
 		if s := r.tags[j].Text(); b.checksum(s) &&
-			peek(r.tags, j-1, TagTypeDelim) && strings.HasSuffix(r.tags[j-1].Delim(), "[") &&
-			peek(r.tags, j+1, TagTypeDelim) && strings.HasPrefix(r.tags[j+1].Delim(), "]") {
+			peek(r.tags, j-1, tagTypeDelim) && strings.HasSuffix(r.tags[j-1].Delim(), "[") &&
+			peek(r.tags, j+1, tagTypeDelim) && strings.HasPrefix(r.tags[j+1].Delim(), "]") {
 			r.Sum, r.unused = s, slices.Delete(r.unused, k, k+1)
 		}
 	}
@@ -2138,12 +2172,12 @@ func (b *TagBuilder) unused(r *Release, i int) {
 
 // checksum reports whether s reads as the checksum of a file: eight hex
 // digits, one of them a number ('ABCD1234', not 'DEADBEEF').
-func (b *TagBuilder) checksum(s string) bool {
+func (b *tagBuilder) checksum(s string) bool {
 	return b.sum.MatchString(s) && strings.ContainsAny(s, "0123456789")
 }
 
 // delim fixes the delimiter based on surrounding tags.
-func (b *TagBuilder) delim(delim string, tags []Tag, i int, types ...TagType) string {
+func (b *tagBuilder) delim(delim string, tags []nameTag, i int, types ...tagType) string {
 	// special cases
 	switch delim {
 	case "...":
@@ -2174,7 +2208,7 @@ func (b *TagBuilder) delim(delim string, tags []Tag, i int, types ...TagType) st
 	}
 	// get ante, prev, next
 	var ante, prev, next string
-	if i > 2 && tags[i-2].Is(TagTypeDelim) {
+	if i > 2 && tags[i-2].Is(tagTypeDelim) {
 		ante = tags[i-2].Delim()
 	}
 	if i != 0 && tags[i-1].Is(types...) {
@@ -2195,7 +2229,7 @@ func (b *TagBuilder) delim(delim string, tags []Tag, i int, types ...TagType) st
 }
 
 // collapse replaces each run of whitespace in s with a single space.
-func (b *TagBuilder) collapse(s string) string {
+func (b *tagBuilder) collapse(s string) string {
 	for i := 0; i < len(s); i++ {
 		switch s[i] {
 		case '\t', '\n', '\f', '\r':
@@ -2265,7 +2299,7 @@ func remove(v []string, str string) []string {
 }
 
 // peek determines if i is of type.
-func peek(tags []Tag, i int, types ...TagType) bool {
+func peek(tags []nameTag, i int, types ...tagType) bool {
 	return 0 <= i && i < len(tags) && tags[i].Is(types...)
 }
 
@@ -2278,13 +2312,13 @@ func peek(tags []Tag, i int, types ...TagType) bool {
 // stand behind the source and stop the walk, as past them a web word is the
 // group ('UHD.x265-WEB') or the source of a track ('UHD.HEVC.DTS-HD.MA.7.1.
 // AMZN.WEB-DL.Audio').
-func nextSource(tags []Tag, i, inc int, wide bool) (int, string) {
+func nextSource(tags []nameTag, i, inc int, wide bool) (int, string) {
 	for i += inc; 0 <= i && i < len(tags); i += inc {
-		if tags[i].Is(TagTypeWhitespace, TagTypeDelim, TagTypeResolution, TagTypeFrameRate, TagTypeHDR, TagTypeBitDepth) ||
-			wide && tags[i].Is(TagTypeCollection, TagTypeCut, TagTypeEdition, TagTypeLanguage, TagTypeOther) {
+		if tags[i].Is(tagTypeWhitespace, tagTypeDelim, tagTypeResolution, tagTypeFrameRate, tagTypeHDR, tagTypeBitDepth) ||
+			wide && tags[i].Is(tagTypeCollection, tagTypeCut, tagTypeEdition, tagTypeLanguage, tagTypeOther) {
 			continue
 		}
-		if tags[i].Is(TagTypeSource) {
+		if tags[i].Is(tagTypeSource) {
 			return i, tags[i].Source()
 		}
 		break

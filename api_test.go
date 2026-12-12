@@ -1,16 +1,439 @@
 package rls
 
 import (
+	"bytes"
+	"cmp"
 	"encoding"
 	"encoding/json"
 	"fmt"
+	"go/ast"
+	"go/importer"
+	"go/parser"
+	"go/token"
+	"go/types"
+	"io"
 	"maps"
 	"math"
+	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 )
+
+// exportedAPI is every exported identifier of the package: its constants,
+// variables, functions and types, and the fields and methods of its exported
+// types. TestExportedAPI compares it with the source.
+//
+// An identifier that is added here is a promise to autobrr and qui, which pin
+// the package, and one that is taken away breaks them. The tags, the lexers,
+// the builder and the scanner are no part of it: only a Release, the values
+// of its fields, and a Parser to make one with.
+var exportedAPI = []string{
+	"const App",
+	"const Audiobook",
+	"const Book",
+	"const CodecAVC",
+	"const CodecHEVC",
+	"const CodecOther",
+	"const Comic",
+	"const DV",
+	"const Education",
+	"const EpED",
+	"const EpOP",
+	"const EpOVA",
+	"const EpPV",
+	"const EpRegular",
+	"const EpSpecial",
+	"const Episode",
+	"const FlagHybrid",
+	"const FlagInternal",
+	"const FlagProper",
+	"const FlagReRip",
+	"const FlagReal",
+	"const FlagRemux",
+	"const Game",
+	"const GroupBracket",
+	"const GroupNone",
+	"const GroupSource",
+	"const GroupSuffix",
+	"const GroupWord",
+	"const HDR",
+	"const HDR10",
+	"const HDR10Plus",
+	"const HDRPlus",
+	"const HLG",
+	"const Magazine",
+	"const Movie",
+	"const Music",
+	"const NoSeason",
+	"const SDR",
+	"const SchemeAbsolute",
+	"const SchemeDaily",
+	"const SchemeNone",
+	"const SchemeSeasoned",
+	"const Series",
+	"const ShapeDaily",
+	"const ShapeEpisode",
+	"const ShapeEpisodes",
+	"const ShapeNone",
+	"const ShapeSeason",
+	"const ShapeSeasons",
+	"const SourceOther",
+	"const SourceWeb",
+	"const SourceWebDL",
+	"const SourceWebRip",
+	"const Unknown",
+	"field Collapser.Lower",
+	"field Collapser.Remove",
+	"field Collapser.Space",
+	"field Collapser.Spc",
+	"field Collapser.Transformer",
+	"field Collapser.Trim",
+	"field Ep.First",
+	"field Ep.Frac",
+	"field Ep.Kind",
+	"field Ep.Last",
+	"field Ep.Season",
+	"field Event.Competition",
+	"field Event.Name",
+	"field Event.Number",
+	"field Event.Part",
+	"field Event.Round",
+	"field Event.RoundKind",
+	"field Event.Season",
+	"field Event.Session",
+	"field Hint.DayFirst",
+	"field Hint.Sports",
+	"field Hint.Type",
+	"field Numbering.Alt",
+	"field Numbering.Batch",
+	"field Numbering.Contents",
+	"field Numbering.Episodes",
+	"field Numbering.Scheme",
+	"field Numbering.Seasons",
+	"field Numbering.Volume",
+	"field Release.Alt",
+	"field Release.Arch",
+	"field Release.Artist",
+	"field Release.Audio",
+	"field Release.BitDepth",
+	"field Release.Channels",
+	"field Release.Codec",
+	"field Release.Collection",
+	"field Release.Container",
+	"field Release.Cut",
+	"field Release.Day",
+	"field Release.Disc",
+	"field Release.DynamicRange",
+	"field Release.Edition",
+	"field Release.Ext",
+	"field Release.Flags",
+	"field Release.FrameRate",
+	"field Release.Genre",
+	"field Release.Group",
+	"field Release.GroupLead",
+	"field Release.GroupOrigin",
+	"field Release.ID",
+	"field Release.Language",
+	"field Release.Meta",
+	"field Release.Month",
+	"field Release.Numbering",
+	"field Release.Other",
+	"field Release.Pass",
+	"field Release.Platform",
+	"field Release.Region",
+	"field Release.Repack",
+	"field Release.Req",
+	"field Release.Resolution",
+	"field Release.Site",
+	"field Release.Size",
+	"field Release.Source",
+	"field Release.Subtitle",
+	"field Release.Sum",
+	"field Release.Title",
+	"field Release.Type",
+	"field Release.Version",
+	"field Release.Year",
+	"field Release.YearEnd",
+	"func Compare",
+	"func MustClean",
+	"func MustNormalize",
+	"func NewCleaner",
+	"func NewCollapser",
+	"func NewNormalizer",
+	"func NewParser",
+	"func Parse",
+	"func ParseDynamicRange",
+	"func ParseHint",
+	"func ParseString",
+	"func ParseStringHint",
+	"func ParseType",
+	"func WithTaginfo",
+	"method Codec.Kind",
+	"method Collapser.Reset",
+	"method Collapser.Transform",
+	"method DynamicRange.Has",
+	"method DynamicRange.MarshalJSON",
+	"method DynamicRange.String",
+	"method DynamicRange.Strings",
+	"method DynamicRange.UnmarshalJSON",
+	"method EpKind.MarshalText",
+	"method EpKind.String",
+	"method EpKind.UnmarshalText",
+	"method Flags.Has",
+	"method Flags.MarshalJSON",
+	"method Flags.String",
+	"method Flags.Strings",
+	"method Flags.UnmarshalJSON",
+	"method GroupOrigin.MarshalText",
+	"method GroupOrigin.String",
+	"method GroupOrigin.UnmarshalText",
+	"method Numbering.Absolute",
+	"method Numbering.All",
+	"method Numbering.Episode",
+	"method Numbering.Season",
+	"method Numbering.Shape",
+	"method Parser.ParseHint",
+	"method Parser.ParseRelease",
+	"method Release.Event",
+	"method Release.Format",
+	"method Release.String",
+	"method Release.Unused",
+	"method Resolution.Height",
+	"method Resolution.Interlaced",
+	"method Scheme.MarshalText",
+	"method Scheme.String",
+	"method Scheme.UnmarshalText",
+	"method Shape.String",
+	"method Source.Kind",
+	"method Source.UHD",
+	"method Type.Is",
+	"method Type.MarshalText",
+	"method Type.String",
+	"method Type.UnmarshalText",
+	"type Codec",
+	"type CodecKind",
+	"type Collapser",
+	"type DynamicRange",
+	"type Ep",
+	"type EpKind",
+	"type Event",
+	"type Flags",
+	"type GroupOrigin",
+	"type Hint",
+	"type Numbering",
+	"type Parser",
+	"type ParserOption",
+	"type Release",
+	"type Resolution",
+	"type Scheme",
+	"type Shape",
+	"type Source",
+	"type SourceKind",
+	"type Type",
+	"var CompareMap",
+	"var DefaultParser",
+}
+
+// TestExportedAPI checks that the exported identifiers of the package are
+// those of exportedAPI, no more and no fewer, and that every exported
+// function, method, type and variable has a doc comment that starts with its
+// name. A change that exports an identifier, or takes one away, changes the
+// list in the same diff, where a reviewer sees it.
+func TestExportedAPI(t *testing.T) {
+	pkg, docs := apiPackage(t)
+	got := exportedIdentifiers(pkg)
+	for _, name := range exportedAPI {
+		obj := got[name]
+		if obj == nil {
+			t.Errorf("%s is listed twice or no longer exported: removing it breaks callers", name)
+			continue
+		}
+		delete(got, name)
+		switch v := obj.(type) {
+		case *types.Const:
+			continue
+		case *types.Var:
+			if v.IsField() {
+				continue
+			}
+		}
+		if obj.Pkg() == pkg && !strings.HasPrefix(docs[obj.Pos()].Text(), obj.Name()+" ") {
+			t.Errorf("%s: expected a doc comment that starts with %q", name, obj.Name())
+		}
+	}
+	for name := range got {
+		t.Errorf("%s is exported and not in exportedAPI: propose it to the maintainer first, then list it", name)
+	}
+}
+
+// apiPackage type-checks the package with the same files and dependencies
+// that Go builds. The dependency archives let go/types resolve module imports
+// without reading the source of every package they depend on.
+func apiPackage(t *testing.T) (*types.Package, map[token.Pos]*ast.CommentGroup) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "go", "list", "-deps", "-export", "-json=ImportPath,Export,GoFiles,DepOnly", ".")
+	cmd.Stderr = os.Stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go list: %v", err)
+	}
+	var path string
+	var names []string
+	archives := make(map[string]string)
+	dec := json.NewDecoder(bytes.NewReader(out))
+	for dec.More() {
+		var p struct {
+			ImportPath, Export string
+			GoFiles            []string
+			DepOnly            bool
+		}
+		if err := dec.Decode(&p); err != nil {
+			t.Fatal(err)
+		}
+		archives[p.ImportPath] = p.Export
+		if !p.DepOnly {
+			path, names = p.ImportPath, p.GoFiles
+		}
+	}
+	fset := token.NewFileSet()
+	var files []*ast.File
+	docs := make(map[token.Pos]*ast.CommentGroup)
+	for _, name := range names {
+		file, err := parser.ParseFile(fset, name, nil, parser.ParseComments)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, file)
+		for _, decl := range file.Decls {
+			switch decl := decl.(type) {
+			case *ast.FuncDecl:
+				docs[decl.Name.Pos()] = decl.Doc
+			case *ast.GenDecl:
+				for _, spec := range decl.Specs {
+					switch spec := spec.(type) {
+					case *ast.TypeSpec:
+						docs[spec.Name.Pos()] = cmp.Or(spec.Doc, decl.Doc)
+					case *ast.ValueSpec:
+						for _, name := range spec.Names {
+							docs[name.Pos()] = cmp.Or(spec.Doc, decl.Doc)
+						}
+					}
+				}
+			}
+		}
+	}
+	cfg := types.Config{
+		IgnoreFuncBodies: true,
+		Importer: importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) {
+			return os.Open(archives[path])
+		}),
+	}
+	pkg, err := cfg.Check(path, fset, files, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pkg, docs
+}
+
+func exportedIdentifiers(pkg *types.Package) map[string]types.Object {
+	got := make(map[string]types.Object)
+	for _, name := range pkg.Scope().Names() {
+		obj := pkg.Scope().Lookup(name)
+		if !obj.Exported() {
+			continue
+		}
+		switch obj.(type) {
+		case *types.Const:
+			got["const "+name] = obj
+		case *types.Var:
+			got["var "+name] = obj
+		case *types.Func:
+			got["func "+name] = obj
+		case *types.TypeName:
+			got["type "+name] = obj
+			typ := obj.Type()
+			// A pointer's method set includes the promoted methods of an
+			// embedded type like Parser's tagParser, even if it is private.
+			receiver := typ
+			if _, ptr := types.Unalias(typ).(*types.Pointer); !ptr && !types.IsInterface(typ) {
+				receiver = types.NewPointer(typ)
+			}
+			for method := range types.NewMethodSet(receiver).Methods() {
+				if m := method.Obj(); m.Exported() {
+					got["method "+name+"."+m.Name()] = m
+				}
+			}
+			for _, field := range exportedFields(typ) {
+				got["field "+name+"."+field.Name()] = field
+			}
+		}
+	}
+	return got
+}
+
+// exportedFields includes an embedded field itself and any fields it promotes.
+// Lookup on the outer type excludes shadowed and ambiguous names.
+func exportedFields(outer types.Type) []*types.Var {
+	var fields []*types.Var
+	seen := make(map[*types.Struct]bool)
+	var visit func(types.Type)
+	visit = func(t types.Type) {
+		if ptr, ok := t.Underlying().(*types.Pointer); ok {
+			t = ptr.Elem()
+		}
+		st, ok := t.Underlying().(*types.Struct)
+		if !ok || seen[st] {
+			return
+		}
+		seen[st] = true
+		for field := range st.Fields() {
+			if field.Exported() {
+				if sel, ok := types.LookupSelection(outer, true, nil, field.Name()); ok && sel.Obj() == field {
+					fields = append(fields, field)
+				}
+			}
+			if field.Embedded() {
+				visit(field.Type())
+			}
+		}
+	}
+	visit(outer)
+	return fields
+}
+
+func TestExportedAPIPromotion(t *testing.T) {
+	const src = `package example
+		type tagParser struct { Pooled bool }
+		func (*tagParser) Dispatch() {}
+		type Parser struct { tagParser }
+		type Ep struct { First int }
+		type Release struct { *Ep }
+		type left struct { Shared int }
+		type right struct { Shared int }
+		type Conflict struct { left; right; *Conflict }
+	`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "example.go", src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg, err := new(types.Config).Check("example", fset, []*ast.File{file}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := exportedIdentifiers(pkg)
+	for _, name := range []string{"field Parser.Pooled", "method Parser.Dispatch", "field Release.Ep", "field Release.First"} {
+		if got[name] == nil {
+			t.Errorf("%s missing from the exported identifiers", name)
+		}
+	}
+	if got["field Conflict.Shared"] != nil {
+		t.Error("ambiguous field Conflict.Shared is not available to callers")
+	}
+}
 
 func TestReleaseFormatV(t *testing.T) {
 	const name = "Show.S01E02.1080p.WEB.h264-GRP"
@@ -36,31 +459,31 @@ func TestReleaseFormatV(t *testing.T) {
 }
 
 func TestFindCountClamped(t *testing.T) {
-	tags, _ := ParseTagsString("Show.S01E02")
+	tags, _ := parseTagsString("Show.S01E02")
 	if len(tags) < 3 {
 		t.Fatalf("need at least 3 tags, got %d", len(tags))
 	}
 	tags = tags[:3]
 	for _, count := range []int{10, -5, -1, 3, 1 << 30} {
 		// copy path
-		got, n := Find(tags, "", count, 'o')
+		got, n := findTags(tags, "", count, 'o')
 		if len(got) != 3 || n != 3 {
 			t.Errorf("copy path, count %d: got %d tags and n %d, want 3 and 3", count, len(got), n)
 		}
 		// matching path, every tag is a match for the empty pattern of a type
-		got, n = Find(tags, "", count, 'o', TagTypeWhitespace, TagTypeDelim, TagTypeText, TagTypeSeries)
+		got, n = findTags(tags, "", count, 'o', tagTypeWhitespace, tagTypeDelim, tagTypeText, tagTypeSeries)
 		if len(got) != 3 || n != 3 {
 			t.Errorf("matching path, count %d: got %d tags and n %d, want 3 and 3", count, len(got), n)
 		}
 	}
-	if got, _ := Find(tags, "", 2, 'o'); len(got) != 2 {
+	if got, _ := findTags(tags, "", 2, 'o'); len(got) != 2 {
 		t.Errorf("count 2 gave %d tags, want 2", len(got))
 	}
 }
 
 func TestMatchInvalidRE(t *testing.T) {
-	tags, _ := ParseTagsString("Show.S01E02.1080p")
-	if got, _ := Find(tags, "(", -1, 'r'); len(got) != 0 {
+	tags, _ := parseTagsString("Show.S01E02.1080p")
+	if got, _ := findTags(tags, "(", -1, 'r'); len(got) != 0 {
 		t.Errorf("invalid pattern found %d tags, want none", len(got))
 	}
 	if tags[0].Match("(", 'r') {
@@ -69,8 +492,8 @@ func TestMatchInvalidRE(t *testing.T) {
 }
 
 func TestMatchValidRE(t *testing.T) {
-	tags, _ := ParseTagsString("Show.S01E02.1080p")
-	got, _ := Find(tags, `^S\d+E\d+$`, -1, 'r')
+	tags, _ := parseTagsString("Show.S01E02.1080p")
+	got, _ := findTags(tags, `^S\d+E\d+$`, -1, 'r')
 	if len(got) != 1 || got[0].Normalize() != "S01E02" {
 		t.Errorf("series pattern found %v", got)
 	}
@@ -83,7 +506,7 @@ func TestMatchValidRE(t *testing.T) {
 }
 
 func TestMatchRECacheLimit(t *testing.T) {
-	tag := NewTag(TagTypeText, nil, []byte("abc"), []byte("abc"))
+	tag := makeTag(tagTypeText, nil, []byte("abc"), []byte("abc"))
 	var wg sync.WaitGroup
 	for g := range 4 {
 		wg.Go(func() {
@@ -389,7 +812,7 @@ func TestUnused(t *testing.T) {
 func TestBuilderWithoutInit(t *testing.T) {
 	const name = "[Group] Movie (BD 1080p) - VOSTFR"
 	p := NewParser()
-	p.SetBuilder(NewTagBuilder())
+	p.setBuilder(newTagBuilder())
 	if r := p.ParseRelease([]byte(name)); r.Title == "" {
 		t.Errorf("%q: expected a title, got: %q", name, r)
 	}

@@ -58,5 +58,9 @@ jobs:
         working-directory: cmd/rls
         run: go test -race ./...
 
+      - name: Build 32-bit ARM release (cli)
+        working-directory: cmd/rls
+        run: CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=6 go build -o /dev/null .
+
       - name: Fuzz (smoke)
         run: go test -run XXX -fuzz FuzzParseString -fuzztime 60s .

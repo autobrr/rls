@@ -86,7 +86,7 @@ type gateOffer struct {
 
 // funcID tells one lex func from another: a func value is a pointer to its
 // closure, and two closures are never at one address.
-func funcID(f LexFunc) unsafe.Pointer {
+func funcID(f lexFunc) unsafe.Pointer {
 	return *(*unsafe.Pointer)(unsafe.Pointer(&f))
 }
 
@@ -100,7 +100,7 @@ func funcID(f LexFunc) unsafe.Pointer {
 // puts a lex func of its own in the place of this one, or wraps it, has a
 // lexer without a gate, which is called everywhere, as is any lexer that is
 // not made here.
-func withGate(lexer TagLexer, gate func() *lexGate) TagLexer {
+func withGate(lexer tagLexer, gate func() *lexGate) tagLexer {
 	init, lex := lexer.Init, lexer.Lex
 	lexer.Init = func(infos map[string][]*taginfo.Taginfo, delim *regexp.Regexp, short map[string]bool) {
 		if init != nil {

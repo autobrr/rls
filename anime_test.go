@@ -30,7 +30,7 @@ func TestBracketRoles(t *testing.T) {
 		{"[Group] Title [abcd1234] [BD]", "group sum tags"},
 		{"[Group] Title [Not a Sum] [BD]", "group words tags"},
 	} {
-		tags, _ := ParseTagsString(test.s)
+		tags, _ := parseTagsString(test.s)
 		_, spans := brackets(tags, nil, []span{})
 		var v []string
 		for _, s := range spans {
@@ -341,7 +341,7 @@ func TestSpacedRange(t *testing.T) {
 // which nothing tells from a group ('[TGx]', '[YTS]'), and a word of quality
 // that the vocabulary does not hold ('[HD]').
 func TestLeadWord(t *testing.T) {
-	builder := DefaultParser.(*TagParser).state().builder.(*TagBuilder)
+	builder := DefaultParser.state().builder.(*tagBuilder)
 	for _, test := range []struct {
 		word  string
 		maker bool
@@ -395,7 +395,7 @@ func TestLeadWord(t *testing.T) {
 		{"Full HD", true},
 	} {
 		s := "[" + test.word + "] Kill Bill Vol 2 [1080p]"
-		tags, _ := ParseTagsString(s)
+		tags, _ := parseTagsString(s)
 		in, spans := brackets(tags, nil, []span{})
 		if sh, _ := builder.shapeOf(tags, in, spans); sh.lead != test.maker {
 			t.Errorf("%q: expected a maker in the bracket to be %t", s, test.maker)
@@ -417,7 +417,7 @@ func TestFlagsInFront(t *testing.T) {
 		var v []string
 		at := 0
 		for _, tag := range r.tags {
-			if at >= from && !tag.Is(TagTypeDelim, TagTypeWhitespace) {
+			if at >= from && !tag.Is(tagTypeDelim, tagTypeWhitespace) {
 				v = append(v, fmt.Sprintf("%d %s", tag.typ, tag.v[0]))
 			}
 			at += len(tag.v[0])
@@ -540,7 +540,7 @@ func TestUnitFormat(t *testing.T) {
 	} {
 		r := ParseString(test.s)
 		var v []string
-		for _, tag := range r.Tags() {
+		for _, tag := range r.tags {
 			if tag.TagType() == tagTypeUnit {
 				v = append(v, fmt.Sprintf("%e", tag))
 			}
@@ -579,7 +579,7 @@ func TestStructureAnnounce(t *testing.T) {
 // the corpora, and names made so that each of those steps finds something to
 // change in a name the gate then turns down.
 func TestStructureKeepsTags(t *testing.T) {
-	b := DefaultParser.(*TagParser).state().builder.(*TagBuilder)
+	b := DefaultParser.state().builder.(*tagBuilder)
 	names := append(boundNames(t),
 		// the group in the square brackets of CJK text, a number with a
 		// point and a group in parentheses, each in a scene name
@@ -594,7 +594,7 @@ func TestStructureKeepsTags(t *testing.T) {
 	)
 	var kept, read int
 	for _, name := range names {
-		tags, end := ParseTagsString(name)
+		tags, end := parseTagsString(name)
 		r := &Release{tags: tags, end: end}
 		b.fixHalfEpisode(r)
 		b.fixAudioRange(r)
@@ -630,9 +630,9 @@ func TestLeadSquare(t *testing.T) {
 	if s := fmt.Sprintf("%o", r); s != name {
 		t.Errorf("expected %q, got: %q", name, s)
 	}
-	tags := r.Tags()
+	tags := r.tags
 	const lead = "【悠哈璃羽字幕社&西农YUI汉化组】"
-	if o, s := fmt.Sprintf("%o", tags[0]), fmt.Sprintf("%s", tags[0]); !tags[0].Is(TagTypeMeta) || o != lead || s != lead {
+	if o, s := fmt.Sprintf("%o", tags[0]), fmt.Sprintf("%s", tags[0]); !tags[0].Is(tagTypeMeta) || o != lead || s != lead {
 		t.Errorf("expected a meta tag written and printed %q, got: %s %q %q", lead, tags[0].TagType(), o, s)
 	}
 	if r.Group != "悠哈璃羽字幕社&西农YUI汉化组" || r.Title != "暗芝居" || !slices.Equal(r.Numbering.Seasons, []int{17}) || epsOf(r.Numbering) != "S17:2" {
@@ -653,8 +653,8 @@ func TestLeadSquare(t *testing.T) {
 		if s := fmt.Sprintf("%s", r); r.Title != test.title || s != test.printed {
 			t.Errorf("%q: expected the title %q and %%s %q, got: %q and %q", test.s, test.title, test.printed, r.Title, s)
 		}
-		for i, tag := range r.Tags() {
-			if tag.Is(TagTypeDelim) && strings.ContainsAny(tag.Delim(), squareOpen+squareClose) {
+		for i, tag := range r.tags {
+			if tag.Is(tagTypeDelim) && strings.ContainsAny(tag.Delim(), squareOpen+squareClose) {
 				t.Errorf("%q: tag %d: expected no delimiter with a bracket of CJK text, got: %q", test.s, i, tag.Delim())
 			}
 		}
@@ -700,10 +700,10 @@ func TestCounter(t *testing.T) {
 // length that shows a square. The shapes listed here are those that no table
 // gives, and are timed on the whole parse.
 func TestStructureLinear(t *testing.T) {
-	builder := DefaultParser.(*TagParser).state().builder
+	builder := DefaultParser.state().builder
 	check := func(shape [3]string, n int, whole bool) {
 		var names [2]string
-		var tags [2][]Tag
+		var tags [2][]nameTag
 		var ends [2]int
 		for i, n := range [2]int{n, 8 * n} {
 			if names[i] = shape[0] + strings.Repeat(shape[1], n) + shape[2]; !whole {
@@ -797,13 +797,13 @@ func TestStructureLinear(t *testing.T) {
 // give as long as they read a unit as they read its neighbours, which is
 // checked against the tags of a name with one unit more and of one with 16
 // more. A shape that does not hold it for is lexed at its length.
-func repeatTags(shape [3]string, n int) ([]Tag, int) {
+func repeatTags(shape [3]string, n int) ([]nameTag, int) {
 	const few = 8
-	lex := func(n int) ([]Tag, int) {
-		return ParseTagsString(shape[0] + strings.Repeat(shape[1], n) + shape[2])
+	lex := func(n int) ([]nameTag, int) {
+		return parseTagsString(shape[0] + strings.Repeat(shape[1], n) + shape[2])
 	}
-	same := func(a, b []Tag) bool {
-		return slices.EqualFunc(a, b, func(a, b Tag) bool { return a.typ == b.typ && a.was == b.was && slices.Equal(a.v, b.v) })
+	same := func(a, b []nameTag) bool {
+		return slices.EqualFunc(a, b, func(a, b nameTag) bool { return a.typ == b.typ && a.was == b.was && slices.Equal(a.v, b.v) })
 	}
 	a, aend := lex(few)
 	b, bend := lex(few + 1)
@@ -816,8 +816,8 @@ func repeatTags(shape [3]string, n int) ([]Tag, int) {
 	if n < few || per <= 0 || at < per || bend != aend && bend != aend+per {
 		return lex(n)
 	}
-	grow := func(more int) ([]Tag, int) {
-		tags := make([]Tag, 0, len(a)+more*per)
+	grow := func(more int) ([]nameTag, int) {
+		tags := make([]nameTag, 0, len(a)+more*per)
 		tags = append(tags, a[:at]...)
 		for range more {
 			tags = append(tags, a[at-per:at]...)

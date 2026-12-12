@@ -16,20 +16,20 @@ import (
 	"github.com/autobrr/rls/taginfo"
 )
 
-// LexFunc is the signature for lexer funcs.
+// lexFunc is the signature for lexer funcs.
 //
 // The first two arguments are the name and its working copy. The lexers of
 // this package make tags whose values point into those two slices where the
 // value is a piece of one of them, and copy a value only when it is not. So
 // the slices must not change while the tags are in use:
 //
-//   - A TagParser gives its lexers slices of its own, copied from what the
-//     caller gave. A lexer of a caller's that runs in one must not write to
-//     either slice, since that would change tags made before it.
-//   - A Parser of another kind that calls the lexers of this package must
-//     give them slices it does not reuse or change afterwards.
+//   - A Parser gives its lexers slices of its own, copied from what the
+//     caller gave. A lexer given with withLexers that runs in one must not
+//     write to either slice, since that would change tags made before it.
+//   - Code that calls the lexers of this package without a Parser, as a test
+//     does, must give them slices it does not reuse or change afterwards.
 //
-// A lexer of a caller's that makes its tags with NewTag gets copies, as before.
+// A lexer that makes its tags with makeTag gets copies.
 //
 // The text of a tag may hold the delimiters a lexer read to find where its
 // token ends ('S01 ', '.mkv'). When the lexers are done the parser cuts them
@@ -37,36 +37,36 @@ import (
 // see edges for which ones. The tags the caller of the parser gets are then
 // copies with the shorter text, and the slices a lexer was handed are not
 // changed.
-type LexFunc func([]byte, []byte, []Tag, []Tag, int, int) ([]Tag, []Tag, int, int, bool)
+type lexFunc func([]byte, []byte, []nameTag, []nameTag, int, int) ([]nameTag, []nameTag, int, int, bool)
 
-// Lexer is the interface for lexers.
-type Lexer interface {
-	Initialize(map[string][]*taginfo.Taginfo, *regexp.Regexp, map[string]bool) (LexFunc, bool, bool)
+// nameLexer is the interface for lexers.
+type nameLexer interface {
+	Initialize(map[string][]*taginfo.Taginfo, *regexp.Regexp, map[string]bool) (lexFunc, bool, bool)
 }
 
-// TagLexer is a tag lexer.
-type TagLexer struct {
+// tagLexer is a tag lexer.
+type tagLexer struct {
 	Init     func(map[string][]*taginfo.Taginfo, *regexp.Regexp, map[string]bool)
-	Lex      LexFunc
+	Lex      lexFunc
 	NotFirst bool
 	Once     bool
 }
 
-// Init satisfies the Lexer interface.
-func (lexer TagLexer) Initialize(infos map[string][]*taginfo.Taginfo, delim *regexp.Regexp, short map[string]bool) (LexFunc, bool, bool) {
+// Initialize satisfies the nameLexer interface.
+func (lexer tagLexer) Initialize(infos map[string][]*taginfo.Taginfo, delim *regexp.Regexp, short map[string]bool) (lexFunc, bool, bool) {
 	if lexer.Init != nil {
 		lexer.Init(infos, delim, short)
 	}
 	return lexer.Lex, lexer.Once, lexer.NotFirst
 }
 
-// DefaultLexers returns the default tag tag lexers.
-func DefaultLexers() []Lexer {
-	return []Lexer{
+// defaultLexers returns the default lexers, in the order they run.
+func defaultLexers() []nameLexer {
+	return []nameLexer{
 		// --------------- once ---------------
-		NewTrimWhitespaceLexer(),
-		NewExtLexer(),
-		NewMetaLexer(
+		newTrimWhitespaceLexer(),
+		newExtLexer(),
+		newMetaLexer(
 			// [[ type:value ]]
 			``, `[[`, `]]`, `([a-zA-Z][a-zA-Z0-9_]{0,15}):\s*([^ \t\]]{1,32})`,
 			// [REQ]
@@ -84,13 +84,13 @@ func DefaultLexers() []Lexer {
 			// {{pass}}
 			`pass`, `{{`, `}}`, `([^ \t\}]{1,32})`,
 		),
-		NewGroupLexer(),
+		newGroupLexer(),
 		// --------------- multi ---------------
-		NewRegexpLexer(TagTypeSize, true),
-		NewRegexpLexer(TagTypePlatform, true),
-		NewRegexpLexer(TagTypeArch, true),
-		NewRegexpLexer(TagTypeSource, true),
-		NewFrameRateLexer(
+		newRegexpLexer(tagTypeSize, true),
+		newRegexpLexer(tagTypePlatform, true),
+		newRegexpLexer(tagTypeArch, true),
+		newRegexpLexer(tagTypeSource, true),
+		newFrameRateLexer(
 			// 1080p@59.94fps
 			`(?i)^(?P<r>\d{3,4}[pi])@(?P<f>\d{2,3}\.\d{1,3})fps\b`,
 			// 1080p50, 720p60fps, 1080i25, 1080p@60fps
@@ -98,9 +98,9 @@ func DefaultLexers() []Lexer {
 			// 60fps, 23.976fps
 			`(?i)^(?P<f>\d{2,3}(?:\.\d{1,3})?)fps\b`,
 		),
-		NewRegexpLexer(TagTypeResolution, true),
-		NewRegexpSourceLexer(TagTypeCollection, true),
-		NewSeriesLexer(
+		newRegexpLexer(tagTypeResolution, true),
+		newRegexpSourceLexer(tagTypeCollection, true),
+		newSeriesLexer(
 			// s02, S01E01, S01E02-04, S01E02~04, S01E02v2, S01E06.5, S01E06.5v2
 			`(?i)^s(?P<s>[0-8]?\d)[\-\._ ]?(?:e(?P<e>\d{1,5})(?:(?P<r>[\-~]\d{1,4})|(?P<x>\.\d)?(?P<v>v\d+)?)?)?\b`,
 			// S90E01: a season from 90 up needs its episode to be read as one
@@ -134,13 +134,13 @@ func DefaultLexers() []Lexer {
 			// a resolution
 			`(?i)^(?P<s>19[5-9]\d|20[0-3]\d)x(?P<e>\d\d)\b`,
 		),
-		NewDiscSourceYearLexer(
+		newDiscSourceYearLexer(
 			// VLS2004, 2DVD1999, 4CD2003
 			`(?i)^(?P<d>[2-9])?(?P<s>cd|ep|lp|dvd|vls|vinyl)(?P<y>(?:19|20)\d\d)\b`,
 			// WEB2007
 			`(?i)^(?P<s>web)(?P<y>20\d\d)\b`,
 		),
-		NewDiscLexer(
+		newDiscLexer(
 			// D01, Disc.1
 			`(?i)^(?P<t>d)(?:is[ck][\-\._ ])?(?P<c>\d{1,3})\b`,
 			// 12DiSCS
@@ -162,7 +162,7 @@ func DefaultLexers() []Lexer {
 			// 2CDS
 			`(?i)^(?P<c>[2-9])(?P<x>cds)\b`,
 		),
-		NewDateLexer(
+		newDateLexer(
 			// 2006-01-02
 			`(?i)^(?P<2006>(?:19|20)\d{2})[\-\._ ](?P<01>\d{2})[\-\._ ](?P<02>\d{2})\b`,
 			// 2006-2007, 2006-07, 2006/07, 1999–2003
@@ -182,7 +182,7 @@ func DefaultLexers() []Lexer {
 			// 17.12.15 (a single digit month or day fails the date check)
 			`(?i)^(?P<YY>[12]\d)[\-\._ ](?P<01>\d\d?)[\-\._ ](?P<02>\d\d?)\b`,
 		),
-		NewVersionLexer(
+		newVersionLexer(
 			// v1.17, v1, v1.2a, v1b
 			`(?i)^(version[\-\._ ])?(?P<v>v[\-\._ ]?\d{1,2}(?:[\._ ]\d{1,2}[a-z]?\d*){0,3})\b`,
 			// v2012, v20120803, v20120803, v1999.08.08
@@ -194,32 +194,32 @@ func DefaultLexers() []Lexer {
 			// 11.09.1, 100.000.99999999999, 23.3.2.458
 			`(?i)^(?P<u>\d{1,3}\.\d{1,3}\.\d{1,16}(\.\d{1,16})?)\b`,
 		),
-		NewRegexpSourceLexer(TagTypeCodec, true),
-		NewRegexpSourceLexer(TagTypeHDR, true),
-		NewRegexpLexer(TagTypeBitDepth, true),
-		NewAudioLexer(),
-		NewRegexpLexer(TagTypeChannels, true),
-		NewRegexpLexer(TagTypeOther, true),
-		NewRegexpLexer(TagTypeCut, true),
-		NewRegexpLexer(TagTypeEdition, true),
-		NewRegexpLexer(TagTypeLanguage, false),
-		NewRegexpLexer(TagTypeRegion, true),
-		NewRegexpLexer(TagTypeContainer, true),
-		NewGenreLexer(),
-		NewEpisodeRangeLexer(),
-		NewIDLexer(),
-		NewEpisodeLexer(),
+		newRegexpSourceLexer(tagTypeCodec, true),
+		newRegexpSourceLexer(tagTypeHDR, true),
+		newRegexpLexer(tagTypeBitDepth, true),
+		newAudioLexer(),
+		newRegexpLexer(tagTypeChannels, true),
+		newRegexpLexer(tagTypeOther, true),
+		newRegexpLexer(tagTypeCut, true),
+		newRegexpLexer(tagTypeEdition, true),
+		newRegexpLexer(tagTypeLanguage, false),
+		newRegexpLexer(tagTypeRegion, true),
+		newRegexpLexer(tagTypeContainer, true),
+		newGenreLexer(),
+		newEpisodeRangeLexer(),
+		newIDLexer(),
+		newEpisodeLexer(),
 	}
 }
 
-// NewTrimWhitespaceLexer creates a tag lexer that matches leading and ending
+// newTrimWhitespaceLexer creates a tag lexer that matches leading and ending
 // whitespace.
-func NewTrimWhitespaceLexer() Lexer {
+func newTrimWhitespaceLexer() nameLexer {
 	s := `(\t|\n|\f|\r| |⭐|` + string(rune(0xfe0f)) + `)+`
 	prefix := regexp.MustCompile(`^` + s)
 	suffix := regexp.MustCompile(s + `$`)
-	return withGate(TagLexer{
-		Lex: func(src, buf []byte, start, end []Tag, i, n int) ([]Tag, []Tag, int, int, bool) {
+	return withGate(tagLexer{
+		Lex: func(src, buf []byte, start, end []nameTag, i, n int) ([]nameTag, []nameTag, int, int, bool) {
 			// both patterns need a whitespace byte, or the first (0xe2, 0xef)
 			// or last (0x90, 0x8f) byte of the star or its variation selector,
 			// at the edge they are anchored to
@@ -227,7 +227,7 @@ func NewTrimWhitespaceLexer() Lexer {
 				switch src[i] {
 				case '\t', '\n', '\f', '\r', ' ', 0xe2, 0xef:
 					if m := prefix.FindSubmatch(src[i:n]); m != nil {
-						start, i = append(start, newTag(src, buf, TagTypeWhitespace, nil, m...)), i+len(m[0])
+						start, i = append(start, newTag(src, buf, tagTypeWhitespace, nil, m...)), i+len(m[0])
 					}
 				}
 			}
@@ -235,7 +235,7 @@ func NewTrimWhitespaceLexer() Lexer {
 				switch src[n-1] {
 				case '\t', '\n', '\f', '\r', ' ', 0x90, 0x8f:
 					if m := suffix.FindSubmatch(src[i:n]); m != nil {
-						end, n = append(end, newTag(src, buf, TagTypeWhitespace, nil, m...)), n-len(m[0])
+						end, n = append(end, newTag(src, buf, tagTypeWhitespace, nil, m...)), n-len(m[0])
 					}
 				}
 			}
@@ -245,8 +245,8 @@ func NewTrimWhitespaceLexer() Lexer {
 	}, nil)
 }
 
-// NewDateLexer creates a tag lexer for a date.
-func NewDateLexer(strs ...string) Lexer {
+// newDateLexer creates a tag lexer for a date.
+func newDateLexer(strs ...string) nameLexer {
 	// one lexer per pattern: a pattern can match text that is not a date in
 	// its reading ('13.10.2024' as month 13), and the patterns after it must
 	// still get their turn
@@ -254,8 +254,8 @@ func NewDateLexer(strs ...string) Lexer {
 	for l, s := range strs {
 		lexers[l] = newNamedCapture(s)
 	}
-	return withGate(TagLexer{
-		Lex: func(src, buf []byte, start, end []Tag, i, n int) ([]Tag, []Tag, int, int, bool) {
+	return withGate(tagLexer{
+		Lex: func(src, buf []byte, start, end []nameTag, i, n int) ([]nameTag, []nameTag, int, int, bool) {
 			for _, lexer := range lexers {
 				s, v, i, n, ok := lexer.lex(src, buf, i, n)
 				if !ok {
@@ -308,13 +308,13 @@ func NewDateLexer(strs ...string) Lexer {
 				if matched && last != nil {
 					return append(
 						start,
-						newTag(src, buf, TagTypeDate, nil, s, year, month, day, last),
+						newTag(src, buf, tagTypeDate, nil, s, year, month, day, last),
 					), end, i, n, true
 				}
 				if matched {
 					return append(
 						start,
-						newTag(src, buf, TagTypeDate, nil, s, year, month, day),
+						newTag(src, buf, tagTypeDate, nil, s, year, month, day),
 					), end, i, n, true
 				}
 			}
@@ -323,18 +323,18 @@ func NewDateLexer(strs ...string) Lexer {
 	}, func() *lexGate { return namedCaptureGate(lexers...) })
 }
 
-// NewSeriesLexer creates a tag lexer for a series.
-func NewSeriesLexer(strs ...string) Lexer {
+// newSeriesLexer creates a tag lexer for a series.
+func newSeriesLexer(strs ...string) nameLexer {
 	var sourcef *finder
 	lexer := newNamedCapture(strs...)
 	mlt := regexp.MustCompile(`(?i)s(\d?\d)`)
 	mny := regexp.MustCompile(`(?i)[\-\._ ]?e(\d{1,5})`)
 	dsc := regexp.MustCompile(`(?i)^(?:disc|disk|dvd|d)`)
-	return withGate(TagLexer{
+	return withGate(tagLexer{
 		Init: func(infos map[string][]*taginfo.Taginfo, _ *regexp.Regexp, _ map[string]bool) {
-			sourcef = newFinder(TagTypeSource, infos["source"]...)
+			sourcef = newFinder(tagTypeSource, infos["source"]...)
 		},
-		Lex: func(src, buf []byte, start, end []Tag, i, n int) ([]Tag, []Tag, int, int, bool) {
+		Lex: func(src, buf []byte, start, end []nameTag, i, n int) ([]nameTag, []nameTag, int, int, bool) {
 			if s, v, i, n, ok := lexer.lex(src, buf, i, n); ok {
 				// collect series, episode, version
 				var series, episode, version, disc, multi, many, rng, dec []byte
@@ -384,7 +384,7 @@ func NewSeriesLexer(strs ...string) Lexer {
 				// is the show's other name repeating it ('S00E28 (Show 2nd
 				// Season OVA)')
 				if len(series) != 0 && len(episode) == 0 && (ordinal || s[0] >= '1' && s[0] <= '9') && (s[len(s)-1] == 'n' || s[len(s)-1] == 'N') &&
-					slices.ContainsFunc(start, func(tag Tag) bool { return tag.Is(TagTypeSeries) }) {
+					slices.ContainsFunc(start, func(tag nameTag) bool { return tag.Is(tagTypeSeries) }) {
 					return start, end, i - len(s), n, false
 				}
 				// 'EP1168' is an episode, but 'EP2004' is a music release and
@@ -401,10 +401,10 @@ func NewSeriesLexer(strs ...string) Lexer {
 					switch s[0] {
 					case 'f', 'F':
 						k := len(start) - 1
-						for k >= 0 && start[k].Is(TagTypeDelim, TagTypeWhitespace) {
+						for k >= 0 && start[k].Is(tagTypeDelim, tagTypeWhitespace) {
 							k--
 						}
-						if k < 0 || !start[k].Is(TagTypeSeries) || start[k].val(1) == "" || start[k].wroteEpisode() {
+						if k < 0 || !start[k].Is(tagTypeSeries) || start[k].val(1) == "" || start[k].wroteEpisode() {
 							return start, end, i - len(s), n, false
 						}
 					case 's', 'S':
@@ -413,7 +413,7 @@ func NewSeriesLexer(strs ...string) Lexer {
 						}
 					}
 				}
-				var tags []Tag
+				var tags []nameTag
 				// a season with no episode and a higher number after a hyphen
 				// or a tilde are the ends of a range of seasons ('S01-03',
 				// 'Season 1-3', 'Seasons 1~7', '(Season 1 - 3)'), written as
@@ -434,8 +434,8 @@ func NewSeriesLexer(strs ...string) Lexer {
 					if sep, last := seasonRangeEnd(src, s, series, i, n); last != 0 {
 						tags = append(
 							tags,
-							newTag(src, buf, TagTypeSeries, nil, src[i-len(s):i+sep], series, nil),
-							newTag(src, buf, TagTypeSeries, nil, src[i+sep:i+sep+last], src[i+sep:i+sep+last], nil),
+							newTag(src, buf, tagTypeSeries, nil, src[i-len(s):i+sep], series, nil),
+							newTag(src, buf, tagTypeSeries, nil, src[i+sep:i+sep+last], src[i+sep:i+sep+last], nil),
 						)
 						return append(start, tags...), end, i + sep + last, n, true
 					}
@@ -465,12 +465,12 @@ func NewSeriesLexer(strs ...string) Lexer {
 								break
 							}
 						}
-						tags = append(tags, newTag(src, buf, TagTypeSeries, nil, src[from:a], num, nil))
+						tags = append(tags, newTag(src, buf, tagTypeSeries, nil, src[from:a], num, nil))
 						from, j, num = a, b, src[a:b]
 					}
 					switch {
 					case len(tags) != 0:
-						tags = append(tags, newTag(src, buf, TagTypeSeries, nil, src[from:j], num, nil))
+						tags = append(tags, newTag(src, buf, tagTypeSeries, nil, src[from:j], num, nil))
 						return append(start, tags...), end, j, n, true
 					case plural:
 						return start, end, i - len(s), n, false
@@ -489,7 +489,7 @@ func NewSeriesLexer(strs ...string) Lexer {
 				// a range end ('E05-07') is the last episode of the range when
 				// it is higher than the first. Only a bare hyphen or a tilde
 				// is sure to mean a range, which the tag records as a '-'
-				// between the two episodes for Tag.Episodes to fill in: across
+				// between the two episodes for nameTag.Episodes to fill in: across
 				// ' - ' the two ends are all that is known. A dot and a digit
 				// after the number make it a decimal instead, in a name that
 				// separates its words with spaces ('E03 - 99.419 Specials').
@@ -553,10 +553,10 @@ func NewSeriesLexer(strs ...string) Lexer {
 							l = append(l, m[1])
 						}
 					}
-					tags = append(tags, newTag(src, buf, TagTypeSeries, nil, l...))
+					tags = append(tags, newTag(src, buf, tagTypeSeries, nil, l...))
 				}
 				if len(version) != 0 {
-					tags = append(tags, newTag(src, buf, TagTypeVersion, nil, vtext, version))
+					tags = append(tags, newTag(src, buf, tagTypeVersion, nil, vtext, version))
 				}
 				if len(disc) != 0 {
 					disctyp := bytes.ToUpper(disc[:len(dsc.FindSubmatch(disc)[0])])
@@ -565,21 +565,21 @@ func NewSeriesLexer(strs ...string) Lexer {
 					case "DVD":
 						tags = append(
 							tags,
-							newTag(src, buf, TagTypeSource, sourcef, dtext[:len(disctyp)], disctyp),
-							newTag(src, buf, TagTypeDisc, nil, dtext[len(disctyp):], disctyp, num),
+							newTag(src, buf, tagTypeSource, sourcef, dtext[:len(disctyp)], disctyp),
+							newTag(src, buf, tagTypeDisc, nil, dtext[len(disctyp):], disctyp, num),
 						)
 					default:
-						tags = append(tags, newTag(src, buf, TagTypeDisc, nil, dtext, disctyp, num))
+						tags = append(tags, newTag(src, buf, tagTypeDisc, nil, dtext, disctyp, num))
 					}
 				}
 				// S01S02S03 ...
 				if m := mlt.FindAllSubmatch(multi, -1); m != nil {
 					for j := range m {
-						tags = append(tags, newTag(src, buf, TagTypeSeries, nil, append(m[j], nil)...))
+						tags = append(tags, newTag(src, buf, tagTypeSeries, nil, append(m[j], nil)...))
 					}
 				}
 				if len(series) == 4 && (bytes.HasPrefix(series, []byte{'1', '9'}) || bytes.HasPrefix(series, []byte{'2', '0'})) {
-					tags = append(tags, newTag(src, buf, TagTypeDate, nil, nil, series, nil, nil))
+					tags = append(tags, newTag(src, buf, tagTypeDate, nil, nil, series, nil, nil))
 				}
 				return append(
 					start,
@@ -860,8 +860,8 @@ func isUnit(word []byte) bool {
 	return false
 }
 
-// NewIDLexer creates a tag lexer for a music id.
-func NewIDLexer() Lexer {
+// newIDLexer creates a tag lexer for a music id.
+func newIDLexer() nameLexer {
 	alpha, digit, ws := regexp.MustCompile(`[A-Z]`), regexp.MustCompile(`\d`), regexp.MustCompile(`[\-\._ ]`)
 	// the id pattern is ^([A-Z\d\-\_\. ]{2,24})\)
 	var idLead [256]bool
@@ -869,8 +869,8 @@ func NewIDLexer() Lexer {
 		idLead[c] = true
 	}
 	re := regexp.MustCompile(`^([A-Z\d\-\_\. ]{2,24})\)`)
-	return withGate(TagLexer{
-		Lex: func(src, buf []byte, start, end []Tag, i, n int) ([]Tag, []Tag, int, int, bool) {
+	return withGate(tagLexer{
+		Lex: func(src, buf []byte, start, end []nameTag, i, n int) ([]nameTag, []nameTag, int, int, bool) {
 			// as in the episode lexer, rule out the position on its first byte
 			// before scanning the prefix for the lookbehind
 			if i < n && !idLead[buf[i]] {
@@ -884,7 +884,7 @@ func NewIDLexer() Lexer {
 					// ensure enough at least # of alphanumerics
 					case a == nil && len(d) > 4 && len(w) < 4,
 						len(a) > 1 && len(d) > 1 && (len(a)+len(d) > 4) && len(w) < 4:
-						return append(start, newTag(src, buf, TagTypeID, nil, src[i:i+len(m[0])], m[1])), end, i + len(m[0]), n, true
+						return append(start, newTag(src, buf, tagTypeID, nil, src[i:i+len(m[0])], m[1])), end, i + len(m[0]), n, true
 					}
 				}
 			}
@@ -893,12 +893,12 @@ func NewIDLexer() Lexer {
 	}, func() *lexGate { return leadGate(idLead, true) })
 }
 
-// NewEpisodeLexer creates a tag lexer for a single episode (`- 2 -`, `- 867 (`, `- 100 [`).
-func NewEpisodeLexer() Lexer {
+// newEpisodeLexer creates a tag lexer for a single episode (`- 2 -`, `- 867 (`, `- 100 [`).
+func newEpisodeLexer() nameLexer {
 	// the number, half an episode ('21.5') and what ends it
 	re := regexp.MustCompile(`^(\d{1,4})(\.\d{1,2})?(\b|[\._ ]?[\-\[\]\(\)\{\}])`)
-	return withGate(TagLexer{
-		Lex: func(src, buf []byte, start, end []Tag, i, n int) ([]Tag, []Tag, int, int, bool) {
+	return withGate(tagLexer{
+		Lex: func(src, buf []byte, start, end []nameTag, i, n int) ([]nameTag, []nameTag, int, int, bool) {
 			// the match has to start with a digit, and that is far cheaper to
 			// rule out than the lookbehind below, which scans the whole prefix
 			if i < n && (src[i] < '0' || src[i] > '9') {
@@ -907,9 +907,9 @@ func NewEpisodeLexer() Lexer {
 			// compare against src, and match "lookbehind": -[\-\._ ]{1,3}$
 			if behind(src[:i], '-', "-._ ", 1, 3) {
 				if m := re.FindSubmatch(src[i:n]); m != nil && !bytes.HasPrefix(src[i+len(m[1]):], []byte{','}) {
-					tags := []Tag{newTag(src, buf, TagTypeSeries, nil, src[i:i+len(m[1])+len(m[2])], nil, m[1])}
+					tags := []nameTag{newTag(src, buf, tagTypeSeries, nil, src[i:i+len(m[1])+len(m[2])], nil, m[1])}
 					if len(m[3]) != 0 {
-						tags = append(tags, newTag(src, buf, TagTypeDelim, nil, m[3], m[3]))
+						tags = append(tags, newTag(src, buf, tagTypeDelim, nil, m[3], m[3]))
 					}
 					return append(start, tags...), end, i + len(m[0]), n, true
 				}
@@ -919,20 +919,20 @@ func NewEpisodeLexer() Lexer {
 	}, func() *lexGate { return bytesGate(digitBytes) })
 }
 
-// NewEpisodeRangeLexer creates a tag lexer for the episodes of a batch, written
+// newEpisodeRangeLexer creates a tag lexer for the episodes of a batch, written
 // as a range of bare numbers: '(01-12)', '[01-12]', '- 01 ~ 12', '- 01-12' and
 // 'Title 10-12 [1080p]'.
 //
 // The tag has no episode and the two ends of the range after it, so the
 // release is a pack and not its first episode: Episode stays 0, and
-// Tag.Episodes and Release.SeriesEpisodes give the episodes in the range.
-func NewEpisodeRangeLexer() Lexer {
+// nameTag.Episodes and Release.Numbering give the episodes in the range.
+func newEpisodeRangeLexer() nameLexer {
 	re := regexp.MustCompile(`^(\d{1,4})( ?[\-~] ?)(\d{1,4})`)
 	year := func(b []byte) bool {
 		return len(b) == 4 && (b[0] == '1' && b[1] == '9' || b[0] == '2' && b[1] == '0')
 	}
-	return withGate(TagLexer{
-		Lex: func(src, buf []byte, start, end []Tag, i, n int) ([]Tag, []Tag, int, int, bool) {
+	return withGate(tagLexer{
+		Lex: func(src, buf []byte, start, end []nameTag, i, n int) ([]nameTag, []nameTag, int, int, bool) {
 			if i == 0 || i >= n || src[i] < '0' || src[i] > '9' {
 				return start, end, i, n, false
 			}
@@ -970,16 +970,16 @@ func NewEpisodeRangeLexer() Lexer {
 			if !ok {
 				return start, end, i, n, false
 			}
-			return append(start, newTag(src, buf, TagTypeSeries, nil, m[0], nil, nil, m[1], []byte{'-'}, m[3])), end, i + len(m[0]), n, true
+			return append(start, newTag(src, buf, tagTypeSeries, nil, m[0], nil, nil, m[1], []byte{'-'}, m[3])), end, i + len(m[0]), n, true
 		},
 	}, func() *lexGate { return bytesGate(digitBytes) })
 }
 
-// NewVersionLexer creates a tag lexer for a version.
-func NewVersionLexer(strs ...string) Lexer {
+// newVersionLexer creates a tag lexer for a version.
+func newVersionLexer(strs ...string) nameLexer {
 	lexer := newNamedCapture(strs...)
-	return withGate(TagLexer{
-		Lex: func(src, buf []byte, start, end []Tag, i, n int) ([]Tag, []Tag, int, int, bool) {
+	return withGate(tagLexer{
+		Lex: func(src, buf []byte, start, end []nameTag, i, n int) ([]nameTag, []nameTag, int, int, bool) {
 			if s, v, i, n, ok := lexer.lex(src, buf, i, n); ok {
 				var version []byte
 				for l := 0; l < len(v); l += 2 {
@@ -998,7 +998,7 @@ func NewVersionLexer(strs ...string) Lexer {
 						panic(fmt.Errorf("unknown capture group %q", v[l]))
 					}
 				}
-				return append(start, newTag(src, buf, TagTypeVersion, nil, s, version)), end, i, n, true
+				return append(start, newTag(src, buf, tagTypeVersion, nil, s, version)), end, i, n, true
 			}
 			return start, end, i, n, false
 		},
@@ -1006,16 +1006,16 @@ func NewVersionLexer(strs ...string) Lexer {
 	}, lexer.gate)
 }
 
-// NewDiscSourceYearLexer creates a tag lexer for the combined disc, source,
+// newDiscSourceYearLexer creates a tag lexer for the combined disc, source,
 // year style tag.
-func NewDiscSourceYearLexer(strs ...string) Lexer {
+func newDiscSourceYearLexer(strs ...string) nameLexer {
 	var sourcef *finder
 	lexer := newNamedCapture(strs...)
-	return withGate(TagLexer{
+	return withGate(tagLexer{
 		Init: func(infos map[string][]*taginfo.Taginfo, _ *regexp.Regexp, _ map[string]bool) {
-			sourcef = newFinder(TagTypeSource, infos["source"]...)
+			sourcef = newFinder(tagTypeSource, infos["source"]...)
 		},
-		Lex: func(src, buf []byte, start, end []Tag, i, n int) ([]Tag, []Tag, int, int, bool) {
+		Lex: func(src, buf []byte, start, end []nameTag, i, n int) ([]nameTag, []nameTag, int, int, bool) {
 			if _, v, i, n, ok := lexer.lex(src, buf, i, n); ok {
 				// collect series, episode, version
 				var disc, source, year []byte
@@ -1031,14 +1031,14 @@ func NewDiscSourceYearLexer(strs ...string) Lexer {
 						panic(fmt.Errorf("unknown capture group %q", v[l]))
 					}
 				}
-				var tags []Tag
+				var tags []nameTag
 				if len(disc) != 0 {
-					tags = append(tags, newTag(src, buf, TagTypeDisc, nil, disc, []byte{'X'}, disc))
+					tags = append(tags, newTag(src, buf, tagTypeDisc, nil, disc, []byte{'X'}, disc))
 				}
 				tags = append(
 					tags,
-					newTag(src, buf, TagTypeSource, sourcef, source, source),
-					newTag(src, buf, TagTypeDate, nil, year, year, nil, nil),
+					newTag(src, buf, tagTypeSource, sourcef, source, source),
+					newTag(src, buf, tagTypeDate, nil, year, year, nil, nil),
 				)
 				return append(start, tags...), end, i, n, true
 			}
@@ -1047,20 +1047,20 @@ func NewDiscSourceYearLexer(strs ...string) Lexer {
 	}, lexer.gate)
 }
 
-// NewFrameRateLexer creates a tag lexer for a frame rate, written on its own
+// newFrameRateLexer creates a tag lexer for a frame rate, written on its own
 // ('60fps', '23.976fps') or onto a resolution ('1080p50', '720p60fps'), which
 // gives the two tags.
 //
 //	r - resolution
 //	f - frames per second
-func NewFrameRateLexer(strs ...string) Lexer {
+func newFrameRateLexer(strs ...string) nameLexer {
 	var resolutionf *finder
-	lexer := NamedCaptureLexer(strs...)
-	return withGate(TagLexer{
+	lexer := namedCaptureLexer(strs...)
+	return withGate(tagLexer{
 		Init: func(infos map[string][]*taginfo.Taginfo, _ *regexp.Regexp, _ map[string]bool) {
-			resolutionf = newFinder(TagTypeResolution, infos["resolution"]...)
+			resolutionf = newFinder(tagTypeResolution, infos["resolution"]...)
 		},
-		Lex: func(src, buf []byte, start, end []Tag, i, n int) ([]Tag, []Tag, int, int, bool) {
+		Lex: func(src, buf []byte, start, end []nameTag, i, n int) ([]nameTag, []nameTag, int, int, bool) {
 			// the patterns are digits and then 'fps', or a 'p' or 'i' with a
 			// digit after it or after an '@', which few of the numbers in a
 			// name have. The longest number in them is 7 bytes ('119.880'),
@@ -1117,27 +1117,27 @@ func NewFrameRateLexer(strs ...string) Lexer {
 					return start, end, i, n, false
 				}
 				text := s[:len(resolution)]
-				start, s = append(start, newTag(src, buf, TagTypeResolution, resolutionf, text, text)), s[len(resolution):]
+				start, s = append(start, newTag(src, buf, tagTypeResolution, resolutionf, text, text)), s[len(resolution):]
 			}
-			return append(start, newTag(src, buf, TagTypeFrameRate, nil, s, rate)), end, j, m, true
+			return append(start, newTag(src, buf, tagTypeFrameRate, nil, s, rate)), end, j, m, true
 		},
 		// the lexer looks for a run of digits and periods first
 	}, func() *lexGate { return bytesGate(digitBytes + ".") })
 }
 
-// NewDiscLexer creates a tag lexer for a disc.
+// newDiscLexer creates a tag lexer for a disc.
 //
 //	n - number
 //	t - type
 //	x - xXtype
-func NewDiscLexer(strs ...string) Lexer {
+func newDiscLexer(strs ...string) nameLexer {
 	var sourcef, sizef *finder
 	lexer, re := newNamedCapture(strs...), regexp.MustCompile(`(?i)^(?:dvd|cd|d|s|x)`)
-	return withGate(TagLexer{
+	return withGate(tagLexer{
 		Init: func(infos map[string][]*taginfo.Taginfo, _ *regexp.Regexp, _ map[string]bool) {
-			sourcef, sizef = newFinder(TagTypeSource, infos["source"]...), newFinder(TagTypeSize, infos["size"]...)
+			sourcef, sizef = newFinder(tagTypeSource, infos["source"]...), newFinder(tagTypeSize, infos["size"]...)
 		},
-		Lex: func(src, buf []byte, start, end []Tag, i, n int) ([]Tag, []Tag, int, int, bool) {
+		Lex: func(src, buf []byte, start, end []nameTag, i, n int) ([]nameTag, []nameTag, int, int, bool) {
 			if s, v, j, k, ok := lexer.lex(src, buf, i, n); ok {
 				var typ, c, x, z []byte
 				for l := 0; l < len(v); l += 2 {
@@ -1161,32 +1161,32 @@ func NewDiscLexer(strs ...string) Lexer {
 				}
 				switch string(typ) {
 				case "D", "S":
-					return append(start, newTag(src, buf, TagTypeDisc, nil, s, typ, c)), end, j, k, true
+					return append(start, newTag(src, buf, tagTypeDisc, nil, s, typ, c)), end, j, k, true
 				case "DVDA", "DVD", "CD":
 					return append(start,
-						newTag(src, buf, TagTypeSource, sourcef, s[:len(typ)], typ, typ),
-						newTag(src, buf, TagTypeDisc, nil, s[len(typ):], typ, c),
+						newTag(src, buf, tagTypeSource, sourcef, s[:len(typ)], typ, typ),
+						newTag(src, buf, tagTypeDisc, nil, s[len(typ):], typ, c),
 					), end, j, k, true
 				case "X":
 					if sz := strings.ToUpper(string(s[len(c)+1:])); sz == "DVD9" {
 						return append(start,
-							newTag(src, buf, TagTypeDisc, nil, s[:len(c)+1], typ, c),
-							newTag(src, buf, TagTypeSize, sizef, s[len(c)+1:], s[len(c)+1:]),
+							newTag(src, buf, tagTypeDisc, nil, s[:len(c)+1], typ, c),
+							newTag(src, buf, tagTypeSize, sizef, s[len(c)+1:], s[len(c)+1:]),
 						), end, j, k, true
 					}
 					return append(start,
-						newTag(src, buf, TagTypeDisc, nil, s[:len(c)+1], typ, c),
-						newTag(src, buf, TagTypeSource, sourcef, s[len(c)+1:], s[len(c)+1:]),
+						newTag(src, buf, tagTypeDisc, nil, s[:len(c)+1], typ, c),
+						newTag(src, buf, tagTypeSource, sourcef, s[len(c)+1:], s[len(c)+1:]),
 					), end, j, k, true
 				case "Z":
 					return append(start,
-						newTag(src, buf, TagTypeDisc, nil, s[:len(c)+1], []byte{'X'}, c),
-						newTag(src, buf, TagTypeSize, sizef, s[len(c)+1:], z),
+						newTag(src, buf, tagTypeDisc, nil, s[:len(c)+1], []byte{'X'}, c),
+						newTag(src, buf, tagTypeSize, sizef, s[len(c)+1:], z),
 					), end, j, k, true
 				case "":
 					return append(start,
-						newTag(src, buf, TagTypeDisc, nil, s[:len(c)+1], []byte{'X'}, c),
-						newTag(src, buf, TagTypeSource, sourcef, s[len(c)+1:], x),
+						newTag(src, buf, tagTypeDisc, nil, s[:len(c)+1], []byte{'X'}, c),
+						newTag(src, buf, tagTypeSource, sourcef, s[len(c)+1:], x),
 					), end, j, k, true
 				default:
 					panic(fmt.Errorf("unknown type %q", typ))
@@ -1197,8 +1197,8 @@ func NewDiscLexer(strs ...string) Lexer {
 	}, lexer.gate)
 }
 
-// NewAudioLexer creates a tag lexer for audios.
-func NewAudioLexer() Lexer {
+// newAudioLexer creates a tag lexer for audios.
+func newAudioLexer() nameLexer {
 	var re *regexp.Regexp
 	var audiof, channelsf *finder
 	var lead [256]bool
@@ -1207,7 +1207,7 @@ func NewAudioLexer() Lexer {
 	// next holds the bytes that can follow the audio tag's first run inside
 	// the same run: a channel digit or the start of an attached codec or Atmos
 	var next [256]bool
-	return withGate(TagLexer{
+	return withGate(tagLexer{
 		Init: func(infos map[string][]*taginfo.Taginfo, _ *regexp.Regexp, _ map[string]bool) {
 			audio, channels := infos["audio"], infos["channels"]
 			// Atmos is written onto the audio it extends, after the channels or
@@ -1236,10 +1236,10 @@ func NewAudioLexer() Lexer {
 				v = append(v, strings.ReplaceAll(info.Tag(), `.`, `[\._ ]?`))
 			}
 			re = regexp.MustCompile(reutil.Taginfo(`^i`, audio...) + `(?:[\-\._ ]?(` + strings.Join(v, "|") + `))?(?:\b|[\-\._ ]|(` + reutil.Taginfo(``, attached...) + `(?:\b|[\-\._ ]))` + plusEnd + `)`)
-			audiof, channelsf = newFinder(TagTypeAudio, audio...), newFinder(TagTypeChannels, channels...)
+			audiof, channelsf = newFinder(tagTypeAudio, audio...), newFinder(tagTypeChannels, channels...)
 			lead, gated = leadSet(re.String())
 		},
-		Lex: func(src, buf []byte, start, end []Tag, i, n int) ([]Tag, []Tag, int, int, bool) {
+		Lex: func(src, buf []byte, start, end []nameTag, i, n int) ([]nameTag, []nameTag, int, int, bool) {
 			// NB: gated on the first byte only. The run based prefilter is not
 			// sound here: the channels suffix is optional but greedy, so a
 			// match's first run can span audio and channel digits ('DDP5.1' ->
@@ -1255,10 +1255,10 @@ func NewAudioLexer() Lexer {
 				// 'DD5.1.EX'). On their own they are a language or a word.
 				if len(m[1]) == 2 && (string(m[1]) == "ES" || string(m[1]) == "EX") {
 					k := len(start) - 1
-					for k >= 0 && start[k].Is(TagTypeDelim, TagTypeWhitespace) {
+					for k >= 0 && start[k].Is(tagTypeDelim, tagTypeWhitespace) {
 						k--
 					}
-					if k < 0 || !start[k].Is(TagTypeAudio, TagTypeChannels) {
+					if k < 0 || !start[k].Is(tagTypeAudio, tagTypeChannels) {
 						return start, end, i, n, false
 					}
 				}
@@ -1283,9 +1283,9 @@ func NewAudioLexer() Lexer {
 					}
 					m[0] = bytes.TrimSuffix(m[0], m[2])
 				}
-				start = append(start, newTag(src, buf, TagTypeAudio, audiof, m[0], m[1]))
+				start = append(start, newTag(src, buf, tagTypeAudio, audiof, m[0], m[1]))
 				if len(m[2]) != 0 {
-					start = append(start, newTag(src, buf, TagTypeChannels, channelsf, m[2], m[2]))
+					start = append(start, newTag(src, buf, tagTypeChannels, channelsf, m[2], m[2]))
 				}
 				return start, end, i + l, n, true
 			}
@@ -1294,12 +1294,12 @@ func NewAudioLexer() Lexer {
 	}, func() *lexGate { return leadGate(lead, gated) })
 }
 
-// NewGenreLexer creates a tag lexer for a genre.
-func NewGenreLexer() Lexer {
+// newGenreLexer creates a tag lexer for a genre.
+func newGenreLexer() nameLexer {
 	var genref *finder
 	var re, lb, other *regexp.Regexp
 	var pf, pfOther *prefilter
-	return withGate(TagLexer{
+	return withGate(tagLexer{
 		Init: func(infos map[string][]*taginfo.Taginfo, _ *regexp.Regexp, _ map[string]bool) {
 			genre := infos["genre"]
 			// build regexp for (Genre)
@@ -1311,7 +1311,7 @@ func NewGenreLexer() Lexer {
 				}
 			}
 			s := `\(?(` + strings.Join(v, `|`) + `)\s*\)`
-			re, lb, other, genref = regexp.MustCompile(`(?i)^`+s), regexp.MustCompile(`(?i)\(\s*`+s+`$`), regexp.MustCompile(`(?i)^(`+strings.Join(tagv, `|`)+`)\b`), newFinder(TagTypeGenre, genre...)
+			re, lb, other, genref = regexp.MustCompile(`(?i)^`+s), regexp.MustCompile(`(?i)\(\s*`+s+`$`), regexp.MustCompile(`(?i)^(`+strings.Join(tagv, `|`)+`)\b`), newFinder(tagTypeGenre, genre...)
 			// re ends on a ')' and other on a word boundary, so as with the
 			// regexp lexers neither can end part way through a run
 			if pf, _ = newPrefilterRE(v, true); pf != nil {
@@ -1323,14 +1323,14 @@ func NewGenreLexer() Lexer {
 				pfOther.fold = true
 			}
 		},
-		Lex: func(src, buf []byte, start, end []Tag, i, n int) ([]Tag, []Tag, int, int, bool) {
+		Lex: func(src, buf []byte, start, end []nameTag, i, n int) ([]nameTag, []nameTag, int, int, bool) {
 			var m [][]byte
 			// compare against src, and match "lookbehind"
 			if pf.maybe(src, i, n) {
 				if m = re.FindSubmatch(src[i:n]); m != nil && lb.Match(src[:i+len(m[0])]) {
 					return append(
 						start,
-						newTag(src, buf, TagTypeGenre, genref, m...),
+						newTag(src, buf, tagTypeGenre, genref, m...),
 					), end, i + len(m[0]), n, true
 				}
 			}
@@ -1340,7 +1340,7 @@ func NewGenreLexer() Lexer {
 			if m = other.FindSubmatch(buf[i:n]); m != nil {
 				return append(
 					start,
-					newTag(src, buf, TagTypeGenre, genref, m...),
+					newTag(src, buf, tagTypeGenre, genref, m...),
 				), end, i + len(m[0]), n, true
 			}
 			return start, end, i, n, false
@@ -1355,8 +1355,8 @@ var spacedGroup = regexp.MustCompile(`(?i)^[a-z_ ]{2,10}$`)
 // periods (ie, 'E.N.D').
 var dottedGroup = regexp.MustCompile(`(?i)^(?:[a-z]\.){2,}[a-z]$`)
 
-// NewGroupLexer creates a tag lexer for a group.
-func NewGroupLexer() Lexer {
+// newGroupLexer creates a tag lexer for a group.
+func newGroupLexer() nameLexer {
 	const delim, invalid = '-', ` _.()[]{}+`
 	bracket := regexp.MustCompile(`^[\]\)\}]`)
 	var groupf, otherf *finder
@@ -1406,7 +1406,7 @@ func NewGroupLexer() Lexer {
 		}
 		return tags().Match(src[a:b])
 	}
-	return withGate(TagLexer{
+	return withGate(tagLexer{
 		Init: func(infos map[string][]*taginfo.Taginfo, _ *regexp.Regexp, short map[string]bool) {
 			var v []string
 			var known, unexpanded []*taginfo.Taginfo
@@ -1450,7 +1450,7 @@ func NewGroupLexer() Lexer {
 					spans[strings.ToUpper(s)] = struct{}{}
 				}
 			}
-			groupf, otherf = newFinder(TagTypeGroup, group...), newFinder(TagTypeOther, other...)
+			groupf, otherf = newFinder(tagTypeGroup, group...), newFinder(tagTypeOther, other...)
 			for _, info := range group {
 				exp, err := expandRE(info.RE(), true)
 				if err != nil {
@@ -1477,26 +1477,26 @@ func NewGroupLexer() Lexer {
 			rest = lazyRegexp(reutil.Taginfo(`i^$`, unexpanded...))
 			shortTags = short
 		},
-		Lex: func(src, buf []byte, start, end []Tag, i, n int) ([]Tag, []Tag, int, int, bool) {
+		Lex: func(src, buf []byte, start, end []nameTag, i, n int) ([]nameTag, []nameTag, int, int, bool) {
 			// usenet repost suffixes, which follow the group
 			for {
 				k, v := repostSuffix(src[i:n])
 				if k == 0 {
 					break
 				}
-				end, n = append(end, newTag(src, buf, TagTypeOther, nil, src[n-k:n], []byte(v))), n-k
+				end, n = append(end, newTag(src, buf, tagTypeOther, nil, src[n-k:n], []byte(v))), n-k
 			}
 			// special end tags on groups. the pattern opens with a literal
 			// underscore, so a name without one cannot match
 			if bytes.IndexByte(src[i:n], '_') != -1 {
 				if m := special().FindSubmatch(src[i:n]); m != nil {
-					end, n = append(end, newTag(src, buf, TagTypeOther, otherf, m...)), n-len(m[0])
+					end, n = append(end, newTag(src, buf, tagTypeOther, otherf, m...)), n-len(m[0])
 				}
 			}
 			// known groups
 			if knownGroupTail(src[i:n], lastRuns, lastMax, lastOK) {
 				if m := re().FindSubmatch(src[i:n]); m != nil {
-					return start, append(end, newTag(src, buf, TagTypeGroup, groupf, m...)), i, n - len(m[0]), true
+					return start, append(end, newTag(src, buf, tagTypeGroup, groupf, m...)), i, n - len(m[0]), true
 				}
 			}
 			// clamp to the first year
@@ -1514,8 +1514,8 @@ func NewGroupLexer() Lexer {
 					!inTag(src[:n], l+j) {
 					return start, append(
 						end,
-						newTag(src, buf, TagTypeGroup, nil, src[l+j+1:n], grp),
-						newTag(src, buf, TagTypeDelim, nil, src[l+j:l+j+1], []byte{delim}),
+						newTag(src, buf, tagTypeGroup, nil, src[l+j+1:n], grp),
+						newTag(src, buf, tagTypeDelim, nil, src[l+j:l+j+1], []byte{delim}),
 					), i, l + j, false
 				}
 			}
@@ -1673,7 +1673,7 @@ func knownGroupTail(s []byte, runs map[string]struct{}, max int, ok bool) bool {
 	return found
 }
 
-// NewMetaLexer creates a tag lexer for a file's meta data.
+// newMetaLexer creates a tag lexer for a file's meta data.
 //
 // The arguments come in fours: the key, the opening literal, the closing
 // literal and a regexp for the value. The regexp has one capture group, or
@@ -1682,7 +1682,7 @@ func knownGroupTail(s []byte, runs map[string]struct{}, max int, ok bool) bool {
 // A pattern is tried at the start of a name and at its end. At the end only
 // the last 160 bytes are searched, so a pattern whose opening literal, value
 // and closing literal together can be longer than that is not found there.
-func NewMetaLexer(strs ...string) Lexer {
+func newMetaLexer(strs ...string) nameLexer {
 	if len(strs)%4 != 0 {
 		panic("must be divisible by 4")
 	}
@@ -1805,7 +1805,7 @@ func NewMetaLexer(strs ...string) Lexer {
 		}
 		return false
 	}
-	return withGate(TagLexer{
+	return withGate(tagLexer{
 		Init: func(infos map[string][]*taginfo.Taginfo, re *regexp.Regexp, short map[string]bool) {
 			shortTags = short
 			for c := range delim {
@@ -1863,9 +1863,9 @@ func NewMetaLexer(strs ...string) Lexer {
 					}
 				}
 			}
-			flagf = newFinder(TagTypeOther, flagInfos...)
+			flagf = newFinder(tagTypeOther, flagInfos...)
 		},
-		Lex: func(src, buf []byte, start, end []Tag, i, n int) ([]Tag, []Tag, int, int, bool) {
+		Lex: func(src, buf []byte, start, end []nameTag, i, n int) ([]nameTag, []nameTag, int, int, bool) {
 			var l int
 			var d []byte
 			var m [][]byte
@@ -1895,15 +1895,15 @@ func NewMetaLexer(strs ...string) Lexer {
 				}
 				e := i + j + 2
 				start = append(start,
-					newTag(src, buf, TagTypeDelim, nil, src[i:i+1], src[i:i+1]),
-					newTag(src, buf, TagTypeOther, flagf, src[i+1:e-1], src[i+1:e-1]),
-					newTag(src, buf, TagTypeDelim, nil, src[e-1:e], src[e-1:e]))
+					newTag(src, buf, tagTypeDelim, nil, src[i:i+1], src[i:i+1]),
+					newTag(src, buf, tagTypeOther, flagf, src[i+1:e-1], src[i+1:e-1]),
+					newTag(src, buf, tagTypeDelim, nil, src[e-1:e], src[e-1:e]))
 				i = e
 				for e < n && delim[src[e]] && src[e] != '[' && src[e] != '(' {
 					e++
 				}
 				if e != i {
-					start, i = append(start, newTag(src, buf, TagTypeDelim, nil, src[i:e], src[i:e])), e
+					start, i = append(start, newTag(src, buf, tagTypeDelim, nil, src[i:e], src[i:e])), e
 				}
 				opened = len(start)
 			}
@@ -1919,11 +1919,11 @@ func NewMetaLexer(strs ...string) Lexer {
 					// Subs]')
 					t := bytes.TrimSpace(g[1])
 					if name, _, ok := bytes.Cut(t, []byte(" + ")); ok && leadTags.Match(t) && !leadTags.Match(name) && !notSite(name) {
-						start = append(start, newTag(src, buf, TagTypeMeta, nil, g[0], []byte(`site`), name))
+						start = append(start, newTag(src, buf, tagTypeMeta, nil, g[0], []byte(`site`), name))
 						i += len(g[0])
 						seen(`site`)
 					} else if bytes.ContainsAny(t, " +") && !leadTags.Match(t) && !flag(t) {
-						start = append(start, newTag(src, buf, TagTypeMeta, nil, g[0], []byte(`site`), t))
+						start = append(start, newTag(src, buf, tagTypeMeta, nil, g[0], []byte(`site`), t))
 						i += len(g[0])
 						seen(`site`)
 					}
@@ -1983,20 +1983,20 @@ func NewMetaLexer(strs ...string) Lexer {
 				}
 				if matched {
 					if len(d) != 0 {
-						start, d = append(start, newTag(src, buf, TagTypeDelim, nil, d, d)), d[:0]
+						start, d = append(start, newTag(src, buf, tagTypeDelim, nil, d, d)), d[:0]
 					}
 					if flagged {
 						open, cl, _ := bytes.Cut(m[0], v)
 						if len(open) != 0 {
-							start = append(start, newTag(src, buf, TagTypeDelim, nil, open, open))
+							start = append(start, newTag(src, buf, tagTypeDelim, nil, open, open))
 						}
-						start = append(start, newTag(src, buf, TagTypeOther, flagf, v, v))
+						start = append(start, newTag(src, buf, tagTypeOther, flagf, v, v))
 						if len(cl) != 0 {
-							start = append(start, newTag(src, buf, TagTypeDelim, nil, cl, cl))
+							start = append(start, newTag(src, buf, tagTypeDelim, nil, cl, cl))
 						}
 						flagged = false
 					} else {
-						start = append(start, newTag(src, buf, TagTypeMeta, nil, m[0], []byte(k), v))
+						start = append(start, newTag(src, buf, tagTypeMeta, nil, m[0], []byte(k), v))
 					}
 					i = i + len(m[0]) - 1
 				} else if !delim[src[i]] {
@@ -2042,9 +2042,9 @@ func NewMetaLexer(strs ...string) Lexer {
 				}
 				if matched {
 					if len(d) != 0 {
-						end, d = append(end, newTag(src, buf, TagTypeDelim, nil, d, d)), d[:0]
+						end, d = append(end, newTag(src, buf, tagTypeDelim, nil, d, d)), d[:0]
 					}
-					end = append(end, newTag(src, buf, TagTypeMeta, nil, m[0], []byte(k), v))
+					end = append(end, newTag(src, buf, tagTypeMeta, nil, m[0], []byte(k), v))
 					n = n - len(m[0]) + 1
 				} else if !delim[src[n-1]] || src[n-1] == '+' && plusTag(src[i:n]) {
 					break
@@ -2056,7 +2056,7 @@ func NewMetaLexer(strs ...string) Lexer {
 			}
 			// backtrack remaining
 			if len(d) != 0 {
-				end = append(end, newTag(src, buf, TagTypeDelim, nil, d, d))
+				end = append(end, newTag(src, buf, tagTypeDelim, nil, d, d))
 			}
 			return start, end, i, n, true
 		},
@@ -2209,13 +2209,13 @@ const episodeTitleReach = 64
 // Title + Season 2'), and a bracket holds tags or a note ('S01E01 Title
 // (Includes Season 2)'). After a date the season word is the season of a daily
 // episode, which episodeTitles also reads into its title.
-func inEpisodeTitle(start []Tag) bool {
+func inEpisodeTitle(start []nameTag) bool {
 	k := len(start) - 1
-	if k < 1 || !start[k].Is(TagTypeDelim) || strings.ContainsAny(start[k].Delim(), "[](){}+") || !start[k-1].Is(TagTypeText) {
+	if k < 1 || !start[k].Is(tagTypeDelim) || strings.ContainsAny(start[k].Delim(), "[](){}+") || !start[k-1].Is(tagTypeText) {
 		return false
 	}
 	e, stop := k-2, max(k-episodeTitleReach, 0)
-	for e >= stop && !(start[e].Is(TagTypeSeries) && start[e].wroteEpisode()) {
+	for e >= stop && !(start[e].Is(tagTypeSeries) && start[e].wroteEpisode()) {
 		e--
 	}
 	if e < stop {
@@ -2223,7 +2223,7 @@ func inEpisodeTitle(start []Tag) bool {
 	}
 	var depth int
 	for _, tag := range start[e+1 : k-1] {
-		if tag.Is(TagTypeDelim) {
+		if tag.Is(tagTypeDelim) {
 			depth = bracketDepth(tag.Delim(), depth)
 		}
 	}
@@ -2233,11 +2233,11 @@ func inEpisodeTitle(start []Tag) bool {
 // opensName reports whether what the tags in start read opens the name: there
 // are only delimiters, meta tags and the flags in brackets in front of it
 // ('[REPACK] 3x3.Eyes.1991').
-func opensName(start []Tag) bool {
+func opensName(start []nameTag) bool {
 	for i, tag := range start {
 		switch {
-		case tag.Is(TagTypeDelim, TagTypeWhitespace, TagTypeMeta):
-		case tag.Is(TagTypeOther) && i != 0 && start[i-1].Is(TagTypeDelim) && strings.ContainsAny(start[i-1].Delim()[len(start[i-1].Delim())-1:], "[("):
+		case tag.Is(tagTypeDelim, tagTypeWhitespace, tagTypeMeta):
+		case tag.Is(tagTypeOther) && i != 0 && start[i-1].Is(tagTypeDelim) && strings.ContainsAny(start[i-1].Delim()[len(start[i-1].Delim())-1:], "[("):
 			if info := tag.Info(); info == nil || !isReleaseFlag(info.Tag()) {
 				return false
 			}
@@ -2276,8 +2276,8 @@ func metaSpace(c byte) bool {
 	return false
 }
 
-// NewExtLexer creates a tag lexer for a file's extension.
-func NewExtLexer() Lexer {
+// newExtLexer creates a tag lexer for a file's extension.
+func newExtLexer() nameLexer {
 	var extf *finder
 	var re *regexp.Regexp
 	// window bounds how far from the end a match can start: the period plus
@@ -2287,10 +2287,10 @@ func NewExtLexer() Lexer {
 	// tails are the spellings of the extensions, in upper case, or nil when
 	// the tail is not looked up
 	tails := make(map[string]struct{})
-	return withGate(TagLexer{
+	return withGate(tagLexer{
 		Init: func(infos map[string][]*taginfo.Taginfo, _ *regexp.Regexp, _ map[string]bool) {
 			ext := infos["ext"]
-			re, extf = regexp.MustCompile(`(?i:\.`+reutil.Taginfo("$", ext...)+`)`), newFinder(TagTypeExt, ext...)
+			re, extf = regexp.MustCompile(`(?i:\.`+reutil.Taginfo("$", ext...)+`)`), newFinder(tagTypeExt, ext...)
 			for _, info := range ext {
 				exp, err := expandRE(info.RE(), true)
 				if err != nil {
@@ -2308,7 +2308,7 @@ func NewExtLexer() Lexer {
 				tails = nil
 			}
 		},
-		Lex: func(src, buf []byte, start, end []Tag, i, n int) ([]Tag, []Tag, int, int, bool) {
+		Lex: func(src, buf []byte, start, end []nameTag, i, n int) ([]nameTag, []nameTag, int, int, bool) {
 			// every match ends at n, so only the tail can hold one, and it has
 			// to contain the period the pattern opens with and a spelling
 			// from there to its end
@@ -2321,12 +2321,12 @@ func NewExtLexer() Lexer {
 					return start, end, i, n, false
 				}
 				if m := re.FindSubmatch(src[i0:n]); m != nil {
-					return start, append(end, newTag(src, buf, TagTypeExt, extf, m...)), i, n - len(m[0]), true
+					return start, append(end, newTag(src, buf, tagTypeExt, extf, m...)), i, n - len(m[0]), true
 				}
 				return start, end, i, n, false
 			}
 			if m := re.FindSubmatch(src[i:n]); m != nil {
-				return start, append(end, newTag(src, buf, TagTypeExt, extf, m...)), i, n - len(m[0]), true
+				return start, append(end, newTag(src, buf, tagTypeExt, extf, m...)), i, n - len(m[0]), true
 			}
 			return start, end, i, n, false
 		},
@@ -2368,14 +2368,14 @@ func extTail(b []byte, tails map[string]struct{}) bool {
 	return false
 }
 
-// NewRegexpLexer creates a tag lexer for a regexp.
-func NewRegexpLexer(typ TagType, ignoreCase bool) TagLexer {
+// newRegexpLexer creates a tag lexer for a regexp.
+func newRegexpLexer(typ tagType, ignoreCase bool) tagLexer {
 	var f, otherf *finder
 	var re func() *regexp.Regexp
 	var pf *prefilter
 	var mt *matcher
 	bdremux := []byte("bdremux")
-	return withGate(TagLexer{
+	return withGate(tagLexer{
 		Init: func(infos map[string][]*taginfo.Taginfo, _ *regexp.Regexp, _ map[string]bool) {
 			info := infos[strings.ToLower(typ.String())]
 			s := `^ib`
@@ -2387,13 +2387,13 @@ func NewRegexpLexer(typ TagType, ignoreCase bool) TagLexer {
 			pf, _ = newPrefilter(info, ignoreCase)
 			mt = newMatcher(info, ignoreCase, false)
 			// the split below needs the two rows it stands for
-			if typ == TagTypeSource && ignoreCase && f.find("BD") != nil {
-				if o := newFinder(TagTypeOther, infos["other"]...); o.find("Remux") != nil {
+			if typ == tagTypeSource && ignoreCase && f.find("BD") != nil {
+				if o := newFinder(tagTypeOther, infos["other"]...); o.find("Remux") != nil {
 					otherf = o
 				}
 			}
 		},
-		Lex: func(src, buf []byte, start, end []Tag, i, n int) ([]Tag, []Tag, int, int, bool) {
+		Lex: func(src, buf []byte, start, end []nameTag, i, n int) ([]nameTag, []nameTag, int, int, bool) {
 			// 'BDRemux' is a source and what was done to it in one word,
 			// which no row can give as two tags. As the first word of a name
 			// it is left to the title
@@ -2401,8 +2401,8 @@ func NewRegexpLexer(typ TagType, ignoreCase bool) TagLexer {
 				!opensName(start) {
 				return append(
 					start,
-					newTag(src, buf, TagTypeSource, f, src[i:i+2], src[i:i+2]),
-					newTag(src, buf, TagTypeOther, otherf, src[i+2:k], src[i+2:k]),
+					newTag(src, buf, tagTypeSource, f, src[i:i+2], src[i:i+2]),
+					newTag(src, buf, tagTypeOther, otherf, src[i+2:k], src[i+2:k]),
 				), end, k, n, true
 			}
 			if !pf.maybe(buf, i, n) {
@@ -2456,13 +2456,13 @@ func tagDelim(c byte) bool {
 	return c == '-' || c == '.' || c == '_' || c == ' '
 }
 
-// NewRegexpSourceLexer creates a tag lexer for a regexp.
-func NewRegexpSourceLexer(typ TagType, ignoreCase bool) TagLexer {
+// newRegexpSourceLexer creates a tag lexer for a regexp.
+func newRegexpSourceLexer(typ tagType, ignoreCase bool) tagLexer {
 	var f *finder
 	var re func() *regexp.Regexp
 	var pf *prefilter
 	var mt *matcher
-	return withGate(TagLexer{
+	return withGate(tagLexer{
 		Init: func(infos map[string][]*taginfo.Taginfo, _ *regexp.Regexp, _ map[string]bool) {
 			info := infos[strings.ToLower(typ.String())]
 			s := `^i`
@@ -2473,7 +2473,7 @@ func NewRegexpSourceLexer(typ TagType, ignoreCase bool) TagLexer {
 			pf, _ = newPrefilter(info, ignoreCase)
 			mt = newMatcher(info, ignoreCase, true)
 		},
-		Lex: func(src, buf []byte, start, end []Tag, i, n int) ([]Tag, []Tag, int, int, bool) {
+		Lex: func(src, buf []byte, start, end []nameTag, i, n int) ([]nameTag, []nameTag, int, int, bool) {
 			if !pf.maybe(src, i, n) {
 				return start, end, i, n, false
 			}
@@ -2491,7 +2491,7 @@ func NewRegexpSourceLexer(typ TagType, ignoreCase bool) TagLexer {
 					return append(
 						start,
 						newTag(src, buf, typ, f, src[i:value], src[i:value]),
-						newTag(src, buf, TagTypeDelim, nil, src[value:e], src[value:e]),
+						newTag(src, buf, tagTypeDelim, nil, src[value:e], src[value:e]),
 					), end, e, n, true
 				}
 				var v [20][]byte
@@ -2507,7 +2507,7 @@ func NewRegexpSourceLexer(typ TagType, ignoreCase bool) TagLexer {
 					return append(
 						start,
 						newTag(src, buf, typ, f, [][]byte{v, v}...),
-						newTag(src, buf, TagTypeDelim, nil, [][]byte{delim, delim}...),
+						newTag(src, buf, tagTypeDelim, nil, [][]byte{delim, delim}...),
 					), end, i + len(m[0]), n, true
 				}
 				return append(start, newTag(src, buf, typ, f, append([][]byte{src[i : i+len(m[0])]}, m[1:]...)...)), end, i + len(m[0]), n, true
@@ -2520,13 +2520,13 @@ func NewRegexpSourceLexer(typ TagType, ignoreCase bool) TagLexer {
 // digitBytes are the bytes a number begins with.
 const digitBytes = "0123456789"
 
-// NamedCaptureLexer returns a func that matches named capture groups,
+// namedCaptureLexer returns a func that matches named capture groups,
 // returning as name/value string pairs.
-func NamedCaptureLexer(strs ...string) func([]byte, []byte, int, int) ([]byte, [][]byte, int, int, bool) {
+func namedCaptureLexer(strs ...string) func([]byte, []byte, int, int) ([]byte, [][]byte, int, int, bool) {
 	return newNamedCapture(strs...).lex
 }
 
-// namedCapture is what NamedCaptureLexer matches with.
+// namedCapture is what namedCaptureLexer matches with.
 type namedCapture struct {
 	regexps []*regexp.Regexp
 	indexes [][]int

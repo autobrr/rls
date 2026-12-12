@@ -131,9 +131,9 @@ func (o groupOrigin) public(tagged bool) GroupOrigin {
 
 // groupTag returns the position of the group tag of tags, or -1. With more
 // than one it is the last.
-func groupTag(tags []Tag) int {
+func groupTag(tags []nameTag) int {
 	for i := len(tags) - 1; i >= 0; i-- {
-		if tags[i].typ == TagTypeGroup {
+		if tags[i].typ == tagTypeGroup {
 			return i
 		}
 	}
@@ -148,7 +148,7 @@ func groupTag(tags []Tag) int {
 // bytes, a title of two words or more follows it outside any bracket, and a
 // bracket of tags closes the name, as the parentheses that open a film or a
 // record hold a word of its title ('(Un)Well', '(500) Days of Summer').
-func (b *TagBuilder) leadGroup(r *Release, in []uint8, spans []span) bool {
+func (b *tagBuilder) leadGroup(r *Release, in []uint8, spans []span) bool {
 	s := spans[0]
 	if s.meta || s.role != roleWords || s.words != 1 || groupTag(r.tags) != -1 {
 		return false
@@ -156,9 +156,9 @@ func (b *TagBuilder) leadGroup(r *Release, in []uint8, spans []span) bool {
 	g := -1
 	for i := s.open; i < s.end; i++ {
 		switch {
-		case r.tags[i].Is(TagTypeText) && g == -1:
+		case r.tags[i].Is(tagTypeText) && g == -1:
 			g = i
-		case !r.tags[i].Is(TagTypeDelim, TagTypeWhitespace):
+		case !r.tags[i].Is(tagTypeDelim, tagTypeWhitespace):
 			return false
 		}
 	}
@@ -169,15 +169,15 @@ func (b *TagBuilder) leadGroup(r *Release, in []uint8, spans []span) bool {
 		return false
 	}
 	var words int
-	for i := s.end + 1; i < len(r.tags) && in[i] == bracketNone && r.tags[i].Is(TagTypeText, TagTypeDelim); i++ {
-		if r.tags[i].Is(TagTypeText) {
+	for i := s.end + 1; i < len(r.tags) && in[i] == bracketNone && r.tags[i].Is(tagTypeText, tagTypeDelim); i++ {
+		if r.tags[i].Is(tagTypeText) {
 			words++
 		}
 	}
-	if last := spans[len(spans)-1]; words < 2 || last.role != roleTags || !gap(r.tags, last.end, len(r.tags)) && !r.tags[len(r.tags)-1].Is(TagTypeExt) {
+	if last := spans[len(spans)-1]; words < 2 || last.role != roleTags || !gap(r.tags, last.end, len(r.tags)) && !r.tags[len(r.tags)-1].Is(tagTypeExt) {
 		return false
 	}
-	r.tags[g], r.groupFrom = r.tags[g].as(TagTypeGroup, nil), groupLeading
+	r.tags[g], r.groupFrom = r.tags[g].as(tagTypeGroup, nil), groupLeading
 	return true
 }
 
@@ -186,7 +186,7 @@ func (b *TagBuilder) leadGroup(r *Release, in []uint8, spans []span) bool {
 // and the 'OVA' of '[Group] Title - OVA'. The structure stage calls it in a
 // name it reads, in front of its own reading of such words, and marker
 // reports whether a word is one. It reports whether it handed one back.
-func (b *TagBuilder) handBackMarker(r *Release, marker func(string) bool) bool {
+func (b *tagBuilder) handBackMarker(r *Release, marker func(string) bool) bool {
 	g := groupTag(r.tags)
 	if g < 1 || r.tags[g].f != nil || !marker(r.tags[g].v[1]) {
 		return false
@@ -194,11 +194,11 @@ func (b *TagBuilder) handBackMarker(r *Release, marker func(string) bool) bool {
 	// the group tag holds the spaces behind its hyphen, which go to the
 	// delimiter in front of it
 	text, grp := r.tags[g].v[0], r.tags[g].v[1]
-	if sp := text[:len(text)-len(strings.TrimLeft(text, " \t_"))]; sp != "" && r.tags[g-1].Is(TagTypeDelim) {
+	if sp := text[:len(text)-len(strings.TrimLeft(text, " \t_"))]; sp != "" && r.tags[g-1].Is(tagTypeDelim) {
 		d := r.tags[g-1].v[0] + sp
-		r.tags[g-1], text = NewTag(TagTypeDelim, nil, []byte(d), []byte(d)), text[len(sp):]
+		r.tags[g-1], text = makeTag(tagTypeDelim, nil, []byte(d), []byte(d)), text[len(sp):]
 	}
-	if r.tags[g] = NewTag(TagTypeText, nil, []byte(text), []byte(grp)); r.end == g-1 || r.end == g {
+	if r.tags[g] = makeTag(tagTypeText, nil, []byte(text), []byte(grp)); r.end == g-1 || r.end == g {
 		r.end = g + 1
 	}
 	return true
@@ -208,7 +208,7 @@ func (b *TagBuilder) handBackMarker(r *Release, marker func(string) bool) bool {
 // zones of the name: a guess of the group lexer that is the end of a range of
 // episodes or a word of the name is given back to it, and a '-GROUP' in front
 // of brackets is made the group.
-func (b *TagBuilder) settleGroup(r *Release, z zones) {
+func (b *tagBuilder) settleGroup(r *Release, z zones) {
 	b.handBackRange(r)
 	b.handBack(r, z)
 	b.suffixBeforeBrackets(r)
@@ -221,9 +221,9 @@ func (b *TagBuilder) settleGroup(r *Release, z zones) {
 // the '317' of 'Detective Conan - 316-317 [DCTP][2411959B].mkv', and the
 // 'S01E182' of 'S01E001-S01E182'. A group is no number, and none is named
 // like an episode of the season at hand.
-func (b *TagBuilder) handBackRange(r *Release) {
+func (b *tagBuilder) handBackRange(r *Release) {
 	g := groupTag(r.tags)
-	if g < 2 || r.tags[g].f != nil || !r.tags[g-1].rangeDelim() || !r.tags[g-2].Is(TagTypeSeries) {
+	if g < 2 || r.tags[g].f != nil || !r.tags[g-1].rangeDelim() || !r.tags[g-2].Is(tagTypeSeries) {
 		return
 	}
 	s, first := r.tags[g].v[0], r.tags[g-2]
@@ -241,7 +241,7 @@ func (b *TagBuilder) handBackRange(r *Release) {
 		return
 	}
 	if season != "" {
-		if r.tags[g] = (Tag{typ: TagTypeSeries, v: []string{s, season, last}, was: TagTypeGroup ^ wasBit}); r.end == g {
+		if r.tags[g] = (nameTag{typ: tagTypeSeries, v: []string{s, season, last}, was: tagTypeGroup ^ wasBit}); r.end == g {
 			r.end = g + 1
 		}
 		return
@@ -250,7 +250,7 @@ func (b *TagBuilder) handBackRange(r *Release) {
 	// where no group can be ('- 316-317 [720p]')
 	text := first.v[0] + r.tags[g-1].v[0] + s
 	tags := slices.Clone(r.tags)
-	tags = slices.Replace(tags, g-2, g+1, Tag{typ: TagTypeSeries, v: []string{text, "", "", from, "-", last}, was: TagTypeGroup ^ wasBit})
+	tags = slices.Replace(tags, g-2, g+1, nameTag{typ: tagTypeSeries, v: []string{text, "", "", from, "-", last}, was: tagTypeGroup ^ wasBit})
 	if r.tags = tags; r.end >= g-1 {
 		r.end = max(r.end-2, g-1)
 	}
@@ -265,20 +265,20 @@ func (b *TagBuilder) handBackRange(r *Release) {
 // tag ('[Group] Show Episode 00 - Prologue'), and a language when the word
 // names one ('[Group] Movie (BD 1080p) - VOSTFR'), which it also is right
 // after another language ('VF-VOSTFR').
-func (b *TagBuilder) handBack(r *Release, z zones) {
+func (b *tagBuilder) handBack(r *Release, z zones) {
 	// the site is the first tag of the lead, which ends where the title
 	// starts
 	i := 0
-	for ; i < z.start && r.tags[i].Is(TagTypeWhitespace, TagTypeDelim); i++ {
+	for ; i < z.start && r.tags[i].Is(tagTypeWhitespace, tagTypeDelim); i++ {
 	}
-	if i >= z.start || !r.tags[i].Is(TagTypeMeta) {
+	if i >= z.start || !r.tags[i].Is(tagTypeMeta) {
 		return
 	}
 	if k, _ := r.tags[i].Meta(); k != "site" {
 		return
 	}
 	for g := i + 2; g < len(r.tags); g++ {
-		if !r.tags[g].Is(TagTypeGroup) || r.tags[g].f != nil || !r.tags[g-1].Is(TagTypeDelim) {
+		if !r.tags[g].Is(tagTypeGroup) || r.tags[g].f != nil || !r.tags[g-1].Is(tagTypeDelim) {
 			continue
 		}
 		// the hyphen is the last one of the delimiters in front of the
@@ -289,24 +289,24 @@ func (b *TagBuilder) handBack(r *Release, z zones) {
 			continue
 		}
 		p := g - 2
-		for ; p > i && r.tags[p].Is(TagTypeWhitespace, TagTypeDelim); p-- {
+		for ; p > i && r.tags[p].Is(tagTypeWhitespace, tagTypeDelim); p-- {
 		}
 		tight, spaced := d == "-", h+1 < len(d) && strings.HasSuffix(d[:h], " ")
 		s, grp := r.tags[g].v[0], r.tags[g].v[1]
-		var tag Tag
+		var tag nameTag
 		switch {
-		case r.tags[p].Is(TagTypeText), spaced && r.tags[p].Is(TagTypeSeries, TagTypeEdition):
-			tag = NewTag(TagTypeText, nil, []byte(s), []byte(grp))
-		case tight && p == g-2 && r.tags[p].Is(TagTypeOther) && afterBracket(r.tags[p-1]) && isInitials(r.tags[p].v[0], r.tags[i]):
+		case r.tags[p].Is(tagTypeText), spaced && r.tags[p].Is(tagTypeSeries, tagTypeEdition):
+			tag = makeTag(tagTypeText, nil, []byte(s), []byte(grp))
+		case tight && p == g-2 && r.tags[p].Is(tagTypeOther) && afterBracket(r.tags[p-1]) && isInitials(r.tags[p].v[0], r.tags[i]):
 			// a hyphenated word alone after the last bracket is the mark
 			// of the group in the leading bracket when it begins with the
 			// initials of that group ('[Hakata Ramen] Show (S2) 02 [1080p
 			// HEVC] HR-DR'). Its first half only looks like an other tag.
 			// Any other word there is the tag it looks like, with the
 			// group after it ('[TGx] Movie (2020) [1080p] REPACK-GRP')
-			r.tags[p] = r.tags[p].As(TagTypeText, nil)
-			tag = NewTag(TagTypeText, nil, []byte(s), []byte(grp))
-		case spaced || r.tags[p].Is(TagTypeLanguage):
+			r.tags[p] = r.tags[p].As(tagTypeText, nil)
+			tag = makeTag(tagTypeText, nil, []byte(s), []byte(grp))
+		case spaced || r.tags[p].Is(tagTypeLanguage):
 			// a builder that was not initialized has no language rows
 			if b.languagef == nil {
 				continue
@@ -315,7 +315,7 @@ func (b *TagBuilder) handBack(r *Release, z zones) {
 			if info := b.languagef.find(grp); info == nil || strings.Contains(info.Tag(), "$") {
 				continue
 			}
-			tag = NewTag(TagTypeLanguage, b.languagef.fn, []byte(s), []byte(grp))
+			tag = makeTag(tagTypeLanguage, b.languagef.fn, []byte(s), []byte(grp))
 		default:
 			continue
 		}
@@ -338,15 +338,15 @@ func (b *TagBuilder) handBack(r *Release, z zones) {
 // [Windows]'), so the word is the group only when it is a known group, when
 // the name joins its words with dots or underscores as a scene name does, or
 // when it is not written as a word is ('GROUP', 'TiNYiSO', not 'Life').
-func (b *TagBuilder) suffixBeforeBrackets(r *Release) {
+func (b *tagBuilder) suffixBeforeBrackets(r *Release) {
 	if groupTag(r.tags) != -1 {
 		return
 	}
-	o := slices.IndexFunc(r.tags, func(tag Tag) bool {
-		return tag.Is(TagTypeDelim) && strings.ContainsAny(tag.Delim(), "()[]{}")
+	o := slices.IndexFunc(r.tags, func(tag nameTag) bool {
+		return tag.Is(tagTypeDelim) && strings.ContainsAny(tag.Delim(), "()[]{}")
 	})
-	if o < 3 || !r.tags[o-1].Is(TagTypeText) || r.tags[o-1].Retyped() ||
-		!r.tags[o-2].Is(TagTypeDelim) || r.tags[o-2].Delim() != "-" || r.tags[o-3].Is(TagTypeDelim, TagTypeWhitespace) {
+	if o < 3 || !r.tags[o-1].Is(tagTypeText) || r.tags[o-1].Retyped() ||
+		!r.tags[o-2].Is(tagTypeDelim) || r.tags[o-2].Delim() != "-" || r.tags[o-3].Is(tagTypeDelim, tagTypeWhitespace) {
 		return
 	}
 	if s := strings.TrimLeft(r.tags[o].Delim(), " ._"); s == "" || (s[0] != '(' && s[0] != '[') {
@@ -358,21 +358,21 @@ func (b *TagBuilder) suffixBeforeBrackets(r *Release) {
 	var platform bool
 	for i, depth := o, 0; i < len(r.tags); i++ {
 		switch {
-		case r.tags[i].Is(TagTypeDelim):
+		case r.tags[i].Is(tagTypeDelim):
 			depth = bracketDepth(r.tags[i].Delim(), depth)
-		case r.tags[i].Is(TagTypeWhitespace, TagTypeExt):
+		case r.tags[i].Is(tagTypeWhitespace, tagTypeExt):
 		case depth == 0:
 			return
 		default:
-			platform = platform || r.tags[i].Is(TagTypePlatform, TagTypeArch) || r.tags[i].Was(TagTypePlatform, TagTypeArch)
+			platform = platform || r.tags[i].Is(tagTypePlatform, tagTypeArch) || r.tags[i].Was(tagTypePlatform, tagTypeArch)
 		}
 	}
 	if !platform {
 		return
 	}
-	tag := r.tags[o-1].as(TagTypeGroup, b.groupf)
-	dotted := slices.ContainsFunc(r.tags[:o-2], func(tag Tag) bool {
-		return tag.Is(TagTypeDelim) && (tag.Delim() == "." || tag.Delim() == "_")
+	tag := r.tags[o-1].as(tagTypeGroup, b.groupf)
+	dotted := slices.ContainsFunc(r.tags[:o-2], func(tag nameTag) bool {
+		return tag.Is(tagTypeDelim) && (tag.Delim() == "." || tag.Delim() == "_")
 	})
 	if tag.Info() == nil && !dotted && plainWord.MatchString(tag.Group()) {
 		return
@@ -387,7 +387,7 @@ var plainWord = regexp.MustCompile(`^[A-Za-z][a-z]*$`)
 // isInitials reports whether s is the first letters of the words of the site
 // that the meta tag site holds, without regard to case ('HR' of 'Hakata
 // Ramen'). A site of one word has no initials to speak of.
-func isInitials(s string, site Tag) bool {
+func isInitials(s string, site nameTag) bool {
 	_, v := site.Meta()
 	words := strings.FieldsFunc(v, func(r rune) bool {
 		return r == ' ' || r == '_' || r == '.' || r == '-'
@@ -405,8 +405,8 @@ func isInitials(s string, site Tag) bool {
 
 // afterBracket reports whether tag is a delimiter that closes a bracket and
 // then a space ('] ', ') ').
-func afterBracket(tag Tag) bool {
-	if !tag.Is(TagTypeDelim) {
+func afterBracket(tag nameTag) bool {
+	if !tag.Is(tagTypeDelim) {
 		return false
 	}
 	d := strings.TrimRight(tag.Delim(), " \t")
@@ -434,44 +434,44 @@ func afterBracket(tag Tag) bool {
 // WEB'), and so does a name with nothing in front of the source
 // ('Movie.1985-VHS'). The source and the collection of the release are then
 // read from the tags that are left.
-func (b *TagBuilder) settleGroupType(r *Release) {
+func (b *tagBuilder) settleGroupType(r *Release) {
 	for i, tag := range r.tags {
-		if tag.typ == TagTypeGroup && tag.InfoExcl() && tag.InfoType() != r.Type {
-			r.tags[i], r.groupFrom = tag.As(TagTypeText, nil), groupNone
+		if tag.typ == tagTypeGroup && tag.InfoExcl() && tag.InfoType() != r.Type {
+			r.tags[i], r.groupFrom = tag.As(tagTypeText, nil), groupNone
 		}
 	}
 	if groupTag(r.tags) != -1 {
 		return
 	}
 	if r.Type.Is(Series, Episode) && len(r.tags) >= 4 &&
-		r.tags[0].Is(TagTypeDelim) && r.tags[0].Delim() == "[" && r.tags[1].Is(TagTypeText) &&
-		r.tags[2].Is(TagTypeDelim) && strings.HasPrefix(r.tags[2].Delim(), "]") {
-		r.tags[1], r.groupFrom = r.tags[1].as(TagTypeGroup, nil), groupLeading
+		r.tags[0].Is(tagTypeDelim) && r.tags[0].Delim() == "[" && r.tags[1].Is(tagTypeText) &&
+		r.tags[2].Is(tagTypeDelim) && strings.HasPrefix(r.tags[2].Delim(), "]") {
+		r.tags[1], r.groupFrom = r.tags[1].as(tagTypeGroup, nil), groupLeading
 		return
 	}
 	if !r.Type.Is(Movie, Series, Episode) {
 		return
 	}
 	i := lastTag(r.tags)
-	if i < 2 || !r.tags[i].Is(TagTypeSource, TagTypeCollection) || !r.tags[i-1].Is(TagTypeDelim) || r.tags[i-1].Delim() != "-" ||
-		!slices.ContainsFunc(r.tags[:i-1], func(tag Tag) bool { return tag.Is(TagTypeCodec, TagTypeResolution) }) {
+	if i < 2 || !r.tags[i].Is(tagTypeSource, tagTypeCollection) || !r.tags[i-1].Is(tagTypeDelim) || r.tags[i-1].Delim() != "-" ||
+		!slices.ContainsFunc(r.tags[:i-1], func(tag nameTag) bool { return tag.Is(tagTypeCodec, tagTypeResolution) }) {
 		return
 	}
-	r.tags[i], r.groupFrom = r.tags[i].as(TagTypeGroup, nil), groupSource
+	r.tags[i], r.groupFrom = r.tags[i].as(tagTypeGroup, nil), groupSource
 	r.Source, r.Collection = sourceOf(r.tags), collectionOf(r.tags)
 }
 
 // lastTag returns the position of the last tag of the name: the one in front
 // of the file extension and its dot, when the name has one, and of the
 // whitespace that ends the name. It is -1 for a name of nothing else.
-func lastTag(tags []Tag) int {
+func lastTag(tags []nameTag) int {
 	i := len(tags) - 1
-	for ; i >= 0 && tags[i].Is(TagTypeWhitespace); i-- {
+	for ; i >= 0 && tags[i].Is(tagTypeWhitespace); i-- {
 	}
-	if i >= 2 && tags[i].Is(TagTypeExt) && tags[i-1].Is(TagTypeDelim) && tags[i-1].Delim() == "." {
+	if i >= 2 && tags[i].Is(tagTypeExt) && tags[i-1].Is(tagTypeDelim) && tags[i-1].Delim() == "." {
 		i -= 2
 	}
-	for ; i >= 0 && tags[i].Is(TagTypeWhitespace); i-- {
+	for ; i >= 0 && tags[i].Is(tagTypeWhitespace); i-- {
 	}
 	return i
 }
@@ -501,7 +501,7 @@ func lastTag(tags []Tag) int {
 // A group that came from a word left over takes the word out of the unused
 // text. The site stays the site, but for a leading bracket of CJK script in
 // front of a scene name, see leadingAlt.
-func (b *TagBuilder) group(r *Release) {
+func (b *tagBuilder) group(r *Release) {
 	i := groupTag(r.tags)
 	switch {
 	case i != -1:
@@ -539,7 +539,7 @@ func groupLead(r *Release) string {
 		return ""
 	}
 	i := g
-	for ; i >= 2 && r.tags[i-1].Is(TagTypeDelim) && r.tags[i-1].Delim() == "-"; i -= 2 {
+	for ; i >= 2 && r.tags[i-1].Is(tagTypeDelim) && r.tags[i-1].Delim() == "-"; i -= 2 {
 		if _, ok := slices.BinarySearch(r.unused, i-2); !ok {
 			break
 		}
@@ -570,9 +570,9 @@ func leadingSite(r *Release) bool {
 		switch {
 		// only the meta lexer puts an other tag in front of the site, and
 		// only a flag
-		case tag.Is(TagTypeWhitespace, TagTypeDelim, TagTypeOther):
+		case tag.Is(tagTypeWhitespace, tagTypeDelim, tagTypeOther):
 			continue
-		case tag.Is(TagTypeMeta):
+		case tag.Is(tagTypeMeta):
 			k, v := tag.Meta()
 			return k == "site" && v == r.Site
 		}
@@ -590,9 +590,9 @@ func trailingSite(r *Release) bool {
 	}
 	for _, tag := range slices.Backward(r.tags) {
 		switch {
-		case tag.Is(TagTypeWhitespace, TagTypeDelim, TagTypeExt):
+		case tag.Is(tagTypeWhitespace, tagTypeDelim, tagTypeExt):
 			continue
-		case tag.Is(TagTypeMeta):
+		case tag.Is(tagTypeMeta):
 			if k, v := tag.Meta(); k == "site" && v == r.Site {
 				s := tag.v[0]
 				return strings.HasPrefix(s, "[") && !strings.HasPrefix(s, "[[")
@@ -606,35 +606,35 @@ func trailingSite(r *Release) bool {
 
 // bracketedGroup sets the group from a leftover word that a hyphen joins to
 // the tags and a bracket follows, and reports whether there is one.
-func (b *TagBuilder) bracketedGroup(r *Release) bool {
+func (b *tagBuilder) bracketedGroup(r *Release) bool {
 	for k, i := range slices.Backward(r.unused) {
-		if i < 2 || !r.tags[i-1].Is(TagTypeDelim) {
+		if i < 2 || !r.tags[i-1].Is(tagTypeDelim) {
 			continue
 		}
 		if d := r.tags[i-1].Delim(); !strings.HasSuffix(d, "-") || strings.ContainsAny(d, "()[]{}") || !r.tags[i-2].Is(
-			TagTypeSource,
-			TagTypeResolution,
-			TagTypeFrameRate,
-			TagTypeCollection,
-			TagTypeCodec,
-			TagTypeHDR,
-			TagTypeBitDepth,
-			TagTypeAudio,
-			TagTypeChannels,
-			TagTypeOther,
-			TagTypeCut,
-			TagTypeEdition,
-			TagTypeLanguage,
-			TagTypeContainer,
+			tagTypeSource,
+			tagTypeResolution,
+			tagTypeFrameRate,
+			tagTypeCollection,
+			tagTypeCodec,
+			tagTypeHDR,
+			tagTypeBitDepth,
+			tagTypeAudio,
+			tagTypeChannels,
+			tagTypeOther,
+			tagTypeCut,
+			tagTypeEdition,
+			tagTypeLanguage,
+			tagTypeContainer,
 		) {
 			continue
 		}
 		// a group may itself hold hyphens ('-Tsundere-Raws')
 		last, n := i, k+1
-		for ; n < len(r.unused) && r.unused[n] == last+2 && r.tags[last+1].Is(TagTypeDelim) && r.tags[last+1].Delim() == "-"; n++ {
+		for ; n < len(r.unused) && r.unused[n] == last+2 && r.tags[last+1].Is(tagTypeDelim) && r.tags[last+1].Delim() == "-"; n++ {
 			last += 2
 		}
-		if !peek(r.tags, last+1, TagTypeDelim) || !strings.ContainsAny(r.tags[last+1].Delim(), "([{") {
+		if !peek(r.tags, last+1, tagTypeDelim) || !strings.ContainsAny(r.tags[last+1].Delim(), "([{") {
 			continue
 		}
 		var sb strings.Builder
@@ -649,7 +649,7 @@ func (b *TagBuilder) bracketedGroup(r *Release) bool {
 
 // lastWord sets the group from the last word left over, and reports whether
 // that word can be one.
-func (b *TagBuilder) lastWord(r *Release) bool {
+func (b *tagBuilder) lastWord(r *Release) bool {
 	n := len(r.unused)
 	if n == 0 {
 		return false
@@ -677,11 +677,11 @@ var hyphenGroup = regexp.MustCompile(`(?i)^[a-z0-9]*[a-z][a-z0-9]*[ _][a-z0-9]*[
 // hyphenGroup or spacedGroup. Other words join across single spaces within
 // spacedGroup only, so trailing alternate titles like "(Meitantei Conan)" are
 // not taken as a group. A run outside the bound keeps the single word.
-func (b *TagBuilder) widenGroup(r *Release, i int) {
+func (b *tagBuilder) widenGroup(r *Release, i int) {
 	// a comic names its scan group in the parentheses that close the name,
 	// and the hyphen is part of it ('(Scan-Team).cbr')
 	if n, j := widenRun(r, i, "-"); r.Type == Comic && n < len(r.unused) && j > 0 &&
-		strings.HasSuffix(r.tags[j-1].Text(), "(") && peek(r.tags, i+1, TagTypeDelim) && strings.HasPrefix(r.tags[i+1].Text(), ")") {
+		strings.HasSuffix(r.tags[j-1].Text(), "(") && peek(r.tags, i+1, tagTypeDelim) && strings.HasPrefix(r.tags[i+1].Text(), ")") {
 		r.Group, r.unused = joinRun(r, n), r.unused[:n]
 		return
 	}
@@ -724,12 +724,12 @@ func joinRun(r *Release, n int) string {
 // that holds it, ie the 'HEVC2' in '(1280x720 HEVC2 AAC)' or the 'Conan' in
 // '(Meitantei Conan, Multi-Subs)'. Such a word is not the group, which a block
 // of tags names last ('(1080p x265 AAC Group)').
-func beforeTag(tags []Tag, i int) bool {
+func beforeTag(tags []nameTag, i int) bool {
 	var tagged bool
 	for i++; i < len(tags); i++ {
 		switch {
-		case !tags[i].Is(TagTypeDelim):
-			tagged = tagged || !tags[i].Is(TagTypeText, TagTypeWhitespace)
+		case !tags[i].Is(tagTypeDelim):
+			tagged = tagged || !tags[i].Is(tagTypeText, tagTypeWhitespace)
 		case strings.ContainsAny(tags[i].Delim(), "([{"):
 			return false
 		case strings.ContainsAny(tags[i].Delim(), ")]}"):
@@ -743,14 +743,14 @@ func beforeTag(tags []Tag, i int) bool {
 // front of it, ie the 'Sub' of 'Ultra Maniac Eng Sub', the 'Dub' of '[English
 // Dub][1080p]' and the 'Audio' of 'BDrip Multi Audio DD 2.0', see tagWord.
 // Such a word is not the group.
-func afterTag(tags []Tag, i int) bool {
-	if !tagWord(tags[i].Text()) || i < 2 || !tags[i-1].Is(TagTypeDelim) || strings.Trim(tags[i-1].Delim(), "._ ") != "" {
+func afterTag(tags []nameTag, i int) bool {
+	if !tagWord(tags[i].Text()) || i < 2 || !tags[i-1].Is(tagTypeDelim) || strings.Trim(tags[i-1].Delim(), "._ ") != "" {
 		return false
 	}
 	// 'Multi' and 'Dual' are tags in capitals alone, and the word behind
 	// them belongs to them however they are written ('Multi Audio')
 	prev := tags[i-2]
-	return prev.Is(TagTypeLanguage, TagTypeAudio) || prev.Is(TagTypeText) && (strings.EqualFold(prev.v[0], "multi") || strings.EqualFold(prev.v[0], "dual"))
+	return prev.Is(tagTypeLanguage, tagTypeAudio) || prev.Is(tagTypeText) && (strings.EqualFold(prev.v[0], "multi") || strings.EqualFold(prev.v[0], "dual"))
 }
 
 // amidTags reports whether the text at i sits inside the run of tags: a tag
@@ -758,17 +758,17 @@ func afterTag(tags []Tag, i int) bool {
 // space on each side ('TrueHD Audio.1080p', '1080p IT BD'). Such a word is a
 // tag the vocabulary lacks, not the group, which comes after the tags
 // ('H264.GRP', 'H264 GRP') or after a hyphen ('x264 - BTN 4K').
-func amidTags(tags []Tag, i int) bool {
+func amidTags(tags []nameTag, i int) bool {
 	if i < 2 || i+2 >= len(tags) {
 		return false
 	}
-	for _, tag := range []Tag{tags[i-1], tags[i+1]} {
-		if !tag.Is(TagTypeDelim, TagTypeWhitespace) || len(tag.Text()) != 1 || !strings.Contains("._ ", tag.Text()) {
+	for _, tag := range []nameTag{tags[i-1], tags[i+1]} {
+		if !tag.Is(tagTypeDelim, tagTypeWhitespace) || len(tag.Text()) != 1 || !strings.Contains("._ ", tag.Text()) {
 			return false
 		}
 	}
-	return !tags[i-2].Is(TagTypeText, TagTypeDelim, TagTypeWhitespace) &&
-		tags[i+2].Is(TagTypeSource, TagTypeResolution, TagTypeCodec, TagTypeHDR, TagTypeAudio, TagTypeChannels)
+	return !tags[i-2].Is(tagTypeText, tagTypeDelim, tagTypeWhitespace) &&
+		tags[i+2].Is(tagTypeSource, tagTypeResolution, tagTypeCodec, tagTypeHDR, tagTypeAudio, tagTypeChannels)
 }
 
 // plusList reports whether the text at i is in a list that a '+' joins on,
@@ -776,9 +776,9 @@ func amidTags(tags []Tag, i int) bool {
 // the 'Movie' in '[720p] + Movie'. Such a word is not the group. A '+' with no
 // space beside it counts only in a name that separates its words some other
 // way, which 'Artist+-+Album+(ripper)' does not.
-func plusList(tags []Tag, i int) bool {
-	for i--; i >= 0 && tags[i].Is(TagTypeText, TagTypeDelim); i-- {
-		if !tags[i].Is(TagTypeDelim) {
+func plusList(tags []nameTag, i int) bool {
+	for i--; i >= 0 && tags[i].Is(tagTypeText, tagTypeDelim); i-- {
+		if !tags[i].Is(tagTypeDelim) {
 			continue
 		}
 		// what follows the last bracket
@@ -789,8 +789,8 @@ func plusList(tags []Tag, i int) bool {
 		case s != "+":
 			return true
 		default:
-			return slices.ContainsFunc(tags, func(tag Tag) bool {
-				return tag.Is(TagTypeDelim) && (tag.Delim() == " " || tag.Delim() == ".")
+			return slices.ContainsFunc(tags, func(tag nameTag) bool {
+				return tag.Is(tagTypeDelim) && (tag.Delim() == " " || tag.Delim() == ".")
 			})
 		}
 		if k != -1 {
@@ -812,20 +812,20 @@ func leadingAlt(r *Release) {
 		return
 	}
 	i := 0
-	for ; i < len(r.tags) && r.tags[i].Is(TagTypeWhitespace, TagTypeDelim); i++ {
+	for ; i < len(r.tags) && r.tags[i].Is(tagTypeWhitespace, tagTypeDelim); i++ {
 	}
-	if i == len(r.tags) || !r.tags[i].Is(TagTypeMeta) || !strings.HasPrefix(r.tags[i].v[0], "[") {
+	if i == len(r.tags) || !r.tags[i].Is(tagTypeMeta) || !strings.HasPrefix(r.tags[i].v[0], "[") {
 		return
 	}
 	if k, v := r.tags[i].Meta(); k != "site" || v != r.Site {
 		return
 	}
-	for i++; i < len(r.tags) && r.tags[i].Is(TagTypeWhitespace, TagTypeDelim); i++ {
+	for i++; i < len(r.tags) && r.tags[i].Is(tagTypeWhitespace, tagTypeDelim); i++ {
 		if strings.ContainsAny(r.tags[i].v[0], "[(【（") {
 			return
 		}
 	}
-	if i == len(r.tags) || !r.tags[i].Is(TagTypeText) {
+	if i == len(r.tags) || !r.tags[i].Is(tagTypeText) {
 		return
 	}
 	r.Alt, r.Site = []string{r.Site}, ""

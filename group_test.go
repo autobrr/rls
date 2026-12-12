@@ -165,7 +165,7 @@ func TestGroupOwner(t *testing.T) {
 		return false
 	})
 	makes := funcsWith(t, func(n ast.Node) bool {
-		return retypes(n, "TagTypeGroup")
+		return retypes(n, "tagTypeGroup")
 	})
 	for found, owners := range map[*map[string]int][]string{
 		&sets:  {"group", "bracketedGroup", "lastWord", "widenGroup"},

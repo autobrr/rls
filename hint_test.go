@@ -31,7 +31,7 @@ func sameRelease(a, b Release) bool {
 }
 
 // sameTag reports whether a and b are the same tag, as sameRelease means it.
-func sameTag(a, b Tag) bool {
+func sameTag(a, b nameTag) bool {
 	info := func(t *taginfo.Taginfo) string {
 		if t == nil {
 			return ""
@@ -54,11 +54,11 @@ func TestNewParserIsDefault(t *testing.T) {
 	tests := rlsTests(t)
 	parsers := []struct {
 		name string
-		p    *TagParser
+		p    *Parser
 	}{
 		{"no options", NewParser()},
-		{"default lexers", NewParser(WithLexers(DefaultLexers()...))},
-		{"no lexers", NewParser(WithLexers())},
+		{"default lexers", NewParser(withLexers(defaultLexers()...))},
+		{"no lexers", NewParser(withLexers())},
 		{"nil taginfo", NewParser(WithTaginfo(nil))},
 	}
 	for _, pp := range parsers {
@@ -135,7 +135,7 @@ func TestNewParserWithTaginfo(t *testing.T) {
 
 func TestParseHintZero(t *testing.T) {
 	t.Parallel()
-	p := DefaultParser.(*TagParser)
+	p := DefaultParser
 	for i, test := range rlsTests(t) {
 		src := []byte(test.s)
 		exp := p.ParseRelease(src)
@@ -155,7 +155,7 @@ func TestParseHintZero(t *testing.T) {
 // the release, and that nothing panics on a type that does not fit the name.
 func TestParseHintTypeAll(t *testing.T) {
 	t.Parallel()
-	p := DefaultParser.(*TagParser)
+	p := DefaultParser
 	tests := rlsTests(t)
 	for typ := Unknown + 1; typ <= Series; typ++ {
 		for i, test := range tests {
@@ -168,7 +168,7 @@ func TestParseHintTypeAll(t *testing.T) {
 
 func TestParseHintType(t *testing.T) {
 	t.Parallel()
-	p := DefaultParser.(*TagParser)
+	p := DefaultParser
 	tests := []struct {
 		s string
 		// own is the type the parser picks on its own
@@ -278,7 +278,7 @@ func TestMusicHintNumbers(t *testing.T) {
 
 func TestParseHintTypeAgrees(t *testing.T) {
 	t.Parallel()
-	p := DefaultParser.(*TagParser)
+	p := DefaultParser
 	for _, test := range []struct {
 		s   string
 		typ Type
@@ -302,7 +302,7 @@ func TestParseHintTypeAgrees(t *testing.T) {
 // is the release the parser gives without a hint.
 func TestParseHintOwnType(t *testing.T) {
 	t.Parallel()
-	p := DefaultParser.(*TagParser)
+	p := DefaultParser
 	for _, test := range rlsTests(t) {
 		exp := p.ParseRelease([]byte(test.s))
 		if got := p.ParseHint([]byte(test.s), Hint{Type: exp.Type}); !sameRelease(got, exp) {
@@ -328,12 +328,12 @@ func diffFields(a, b Release) string {
 func TestNewParserWithLexers(t *testing.T) {
 	t.Parallel()
 	const name = "Show.S01E02.1080p.WEB.h264-GRP"
-	r := NewParser(WithLexers(NewTrimWhitespaceLexer())).ParseRelease([]byte(name))
+	r := NewParser(withLexers(newTrimWhitespaceLexer())).ParseRelease([]byte(name))
 	if r.Numbering.Shape() != ShapeNone || r.Resolution != "" || r.Source != "" || len(r.Codec) != 0 {
 		t.Errorf("expected no season, episode, resolution, source or codec, got: %+v %q %q %q", r.Numbering, r.Resolution, r.Source, r.Codec)
 	}
-	for _, tag := range r.Tags() {
-		if !tag.Is(TagTypeText, TagTypeDelim, TagTypeWhitespace) {
+	for _, tag := range r.tags {
+		if !tag.Is(tagTypeText, tagTypeDelim, tagTypeWhitespace) {
 			t.Errorf("expected text and delimiters alone, got: %e", tag)
 		}
 	}
@@ -341,7 +341,7 @@ func TestNewParserWithLexers(t *testing.T) {
 		t.Errorf("expected %%o to be the name, got: %q", s)
 	}
 	// a later option replaces an earlier one
-	r = NewParser(WithLexers(NewTrimWhitespaceLexer()), WithLexers(DefaultLexers()...)).ParseRelease([]byte(name))
+	r = NewParser(withLexers(newTrimWhitespaceLexer()), withLexers(defaultLexers()...)).ParseRelease([]byte(name))
 	if !slices.Equal(r.Numbering.Episodes, []Ep{ep(1, 2, 2)}) || r.Resolution != "1080p" {
 		t.Errorf("expected S01E02 in 1080p, got: %+v %q", r.Numbering, r.Resolution)
 	}
@@ -367,7 +367,7 @@ func TestNewParserNilTaginfo(t *testing.T) {
 // lets the parser decide.
 func TestParseHintTypeOutOfRange(t *testing.T) {
 	t.Parallel()
-	p := DefaultParser.(*TagParser)
+	p := DefaultParser
 	const name = "Movie.2020.1080p.BluRay.x264-GRP"
 	exp := p.ParseRelease([]byte(name))
 	for _, typ := range []Type{-1, Series + 1, 99} {
@@ -377,17 +377,17 @@ func TestParseHintTypeOutOfRange(t *testing.T) {
 	}
 }
 
-// otherBuilder is a Builder that is not a *TagBuilder.
-type otherBuilder struct{ b Builder }
+// otherBuilder is a releaseBuilder that is not a *tagBuilder.
+type otherBuilder struct{ b releaseBuilder }
 
-func (o otherBuilder) Build(tags []Tag, end int) Release { return o.b.Build(tags, end) }
+func (o otherBuilder) Build(tags []nameTag, end int) Release { return o.b.Build(tags, end) }
 
 // TestParseHintOtherBuilder checks that with a builder of the caller's own
 // the type in the hint has no effect and DayFirst still does.
 func TestParseHintOtherBuilder(t *testing.T) {
 	t.Parallel()
 	p := NewParser()
-	p.SetBuilder(otherBuilder{NewTagBuilder().Init(taginfo.All())})
+	p.setBuilder(otherBuilder{newTagBuilder().Init(taginfo.All())})
 	const name = "UEFA.Champions.League.05.06.2024.Arsenal.vs.Chelsea.1080p.WEB.h264-GRP"
 	r := p.ParseHint([]byte(name), Hint{Type: Music, DayFirst: true})
 	if r.Type != Episode || r.Month != 6 || r.Day != 5 {
@@ -398,7 +398,7 @@ func TestParseHintOtherBuilder(t *testing.T) {
 func TestParseHintTypeWrong(t *testing.T) {
 	t.Parallel()
 	const name = "Movie.2020.1080p.BluRay.x264-GRP"
-	r := DefaultParser.(*TagParser).ParseHint([]byte(name), Hint{Type: Music})
+	r := DefaultParser.ParseHint([]byte(name), Hint{Type: Music})
 	if r.Type != Music {
 		t.Errorf("%q: expected type %s, got: %s", name, Music, r.Type)
 	}
@@ -409,7 +409,7 @@ func TestParseHintTypeWrong(t *testing.T) {
 
 func TestParseHintDayFirst(t *testing.T) {
 	t.Parallel()
-	p := DefaultParser.(*TagParser)
+	p := DefaultParser
 	const format = "UEFA.Champions.League.%s.Arsenal.vs.Chelsea.1080p.WEB.h264-GRP"
 	tests := []struct {
 		date string
@@ -453,7 +453,7 @@ func TestParseHintDayFirst(t *testing.T) {
 			if s := fmt.Sprintf("%o", r); s != name {
 				t.Errorf("%q %+v: expected %%o to be the name, got: %q", name, h.hint, s)
 			}
-			if len(r.Dates()) == 0 {
+			if len(r.dateTags()) == 0 {
 				t.Errorf("%q %+v: expected a date tag", name, h.hint)
 			}
 		}
@@ -471,35 +471,6 @@ func TestParseHintDayFirst(t *testing.T) {
 	} {
 		if r, exp := p.ParseHint([]byte(s), Hint{DayFirst: true}), p.ParseRelease([]byte(s)); !sameRelease(r, exp) {
 			t.Errorf("%q: day first differs from the parse without it:%s", s, diffRelease(r, exp))
-		}
-	}
-}
-
-// plainParser is a Parser without a ParseHint method.
-type plainParser struct{ parser Parser }
-
-func (p plainParser) Parse(src []byte) ([]Tag, int) { return p.parser.Parse(src) }
-
-func (p plainParser) ParseRelease(src []byte) Release { return p.parser.ParseRelease(src) }
-
-// TestParseHintFallback replaces DefaultParser, so it does not run in
-// parallel.
-func TestParseHintFallback(t *testing.T) {
-	saved := DefaultParser
-	t.Cleanup(func() { DefaultParser = saved })
-	DefaultParser = plainParser{saved}
-	const name = "UEFA.Champions.League.05.06.2024.Arsenal.vs.Chelsea.1080p.WEB.h264-GRP"
-	h := Hint{Type: Music, DayFirst: true}
-	exp := saved.ParseRelease([]byte(name))
-	for fn, r := range map[string]Release{
-		"ParseHint":       ParseHint([]byte(name), h),
-		"ParseStringHint": ParseStringHint(name, h),
-	} {
-		if !sameRelease(r, exp) {
-			t.Errorf("%s: expected the hint to be ignored:%s", fn, diffRelease(r, exp))
-		}
-		if r.Type != Episode || r.Month != 5 || r.Day != 6 {
-			t.Errorf("%s: expected the episode of 6 May, got: %s %d-%d", fn, r.Type, r.Month, r.Day)
 		}
 	}
 }
@@ -522,7 +493,7 @@ func TestParseHintAllocs(t *testing.T) {
 	if poolDrops() {
 		t.Skip("sync.Pool drops items, so allocations cannot be compared")
 	}
-	p := DefaultParser.(*TagParser)
+	p := DefaultParser
 	for _, s := range []string{
 		"Show.S01E02.1080p.WEB.h264-GRP",
 		"UEFA.Champions.League.05.06.2024.Arsenal.vs.Chelsea.1080p.WEB.h264-GRP",
@@ -542,25 +513,25 @@ func TestParseHintAllocs(t *testing.T) {
 // input goes to the lexers after it.
 func TestParseLexerNoProgress(t *testing.T) {
 	var calls int
-	stuck := TagLexer{
-		Lex: func(src, buf []byte, start, end []Tag, i, n int) ([]Tag, []Tag, int, int, bool) {
+	stuck := tagLexer{
+		Lex: func(src, buf []byte, start, end []nameTag, i, n int) ([]nameTag, []nameTag, int, int, bool) {
 			calls++
-			return append(start, NewTag(TagTypeText, nil, nil, nil)), end, i, n, true
+			return append(start, makeTag(tagTypeText, nil, nil, nil)), end, i, n, true
 		},
 	}
-	back := TagLexer{
-		Lex: func(src, buf []byte, start, end []Tag, i, n int) ([]Tag, []Tag, int, int, bool) {
+	back := tagLexer{
+		Lex: func(src, buf []byte, start, end []nameTag, i, n int) ([]nameTag, []nameTag, int, int, bool) {
 			return start, end, i - 1, n + 1, true
 		},
 	}
 	const name = "The.Matrix.1999.1080p.BluRay.x264-GRP"
-	p := NewParser(WithLexers(append([]Lexer{stuck, back}, DefaultLexers()...)...))
+	p := NewParser(withLexers(append([]nameLexer{stuck, back}, defaultLexers()...)...))
 	done := make(chan Release, 1)
 	go func() { done <- p.ParseRelease([]byte(name)) }()
 	select {
 	case r := <-done:
-		if exp := ParseString(name); r.Title != exp.Title || r.Year != exp.Year || r.Group != exp.Group || len(r.Tags()) != len(exp.Tags()) {
-			t.Errorf("expected the parse of the default lexers, got: %q %d %q, %d tags", r.Title, r.Year, r.Group, len(r.Tags()))
+		if exp := ParseString(name); r.Title != exp.Title || r.Year != exp.Year || r.Group != exp.Group || len(r.tags) != len(exp.tags) {
+			t.Errorf("expected the parse of the default lexers, got: %q %d %q, %d tags", r.Title, r.Year, r.Group, len(r.tags))
 		}
 		if s := fmt.Sprintf("%o", r); s != name {
 			t.Errorf("expected %q, got: %q", name, s)

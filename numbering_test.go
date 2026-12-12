@@ -364,8 +364,8 @@ func TestEpisodeZero(t *testing.T) {
 			t.Errorf("%q: expected an episode %t, got: %t", test.name, test.exp != nil, ok)
 		}
 	}
-	for _, tag := range ParseString("Show.S01E00.1080p.WEB.h264-GRP").Tags() {
-		if v := tag.Episodes(); tag.Is(TagTypeSeries) && !slices.Equal(v, []int{0}) {
+	for _, tag := range ParseString("Show.S01E00.1080p.WEB.h264-GRP").tags {
+		if v := tag.Episodes(); tag.Is(tagTypeSeries) && !slices.Equal(v, []int{0}) {
 			t.Errorf("expected episodes [0], got: %v", v)
 		}
 	}
@@ -927,7 +927,7 @@ func TestHalfEpisode(t *testing.T) {
 		r := ParseString(test.name)
 		n := r.Numbering
 		var fraction string
-		for _, tag := range r.Tags() {
+		for _, tag := range r.tags {
 			fraction += tag.fraction()
 		}
 		episode, _ := n.Episode()
@@ -1036,15 +1036,15 @@ func TestAudioRange(t *testing.T) {
 func TestHalfEpisodeTags(t *testing.T) {
 	const name = "Show.S01E06.5.WEB.x264-GRP"
 	p := NewParser()
-	tags, end := p.Parse([]byte(name))
+	tags, end := p.parseTags([]byte(name))
 	// the values too, which a shallow copy shares with tags
 	before := slices.Clone(tags)
 	for i := range before {
 		before[i].v = slices.Clone(before[i].v)
 	}
 	r := p.builder.Build(tags, end)
-	if len(r.Tags()) != len(tags)-2 {
-		t.Fatalf("expected the release to have two tags fewer than %d, got: %d", len(tags), len(r.Tags()))
+	if len(r.tags) != len(tags)-2 {
+		t.Fatalf("expected the release to have two tags fewer than %d, got: %d", len(tags), len(r.tags))
 	}
 	for i, tag := range tags {
 		if tag.typ != before[i].typ || !slices.Equal(tag.v, before[i].v) {
@@ -1625,7 +1625,7 @@ func checkNumbering(tb testing.TB, name string, r Release) {
 		if _, extra := epKind(tag.val(1)); tag.typ == tagTypeUnit && extra && tag.val(2) != "" {
 			episodes = true
 		}
-		if !tag.Is(TagTypeSeries) {
+		if !tag.Is(tagTypeSeries) {
 			continue
 		}
 		if tag.val(1) != "" {

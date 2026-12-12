@@ -17,7 +17,7 @@ func TestDefaultParserLazy(t *testing.T) {
 	if os.Getenv(lazyChildEnv) != "" {
 		t.Skip("running in a child process")
 	}
-	for _, name := range []string{"import", "assign", "builder", "copy", "concurrent"} {
+	for _, name := range []string{"import", "assign", "builder", "copy", "concurrent", "zero"} {
 		t.Run(name, func(t *testing.T) {
 			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestDefaultParserLazyChild$", "-test.v")
 			cmd.Env = append(os.Environ(), lazyChildEnv+"="+name)
@@ -41,8 +41,8 @@ func TestDefaultParserLazyChild(t *testing.T) {
 	const name = "Show.Title.S01E02.The.Episode.1080p.WEB-DL.DDP5.1.H.264-GRP"
 	switch mode {
 	case "import":
-		if _, ok := DefaultParser.(*TagParser); !ok {
-			t.Fatalf("expected DefaultParser to be a *TagParser, got: %T", DefaultParser)
+		if DefaultParser == nil {
+			t.Fatal("expected a DefaultParser at start-up")
 		}
 		if r := ParseString(name); r.Group != "GRP" {
 			t.Errorf("expected group GRP, got: %q", r.Group)
@@ -51,16 +51,20 @@ func TestDefaultParserLazyChild(t *testing.T) {
 			t.Errorf("expected the default parser to be built once, built %d times", n)
 		}
 	case "assign":
-		p := &countParser{Parser: NewParser()}
+		// the functions of the package parse with the parser assigned, which
+		// is told from any other by its builder
+		p := NewParser()
+		b := &countBuilder{releaseBuilder: p.state().builder}
+		p.setBuilder(b)
 		DefaultParser = p
 		r := ParseString(name)
 		Parse([]byte(name))
-		ParseTagsString(name)
 		ParseHint([]byte(name), Hint{})
+		ParseStringHint(name, Hint{})
 		if r.Group != "GRP" {
 			t.Errorf("expected group GRP, got: %q", r.Group)
 		}
-		if n := p.n.Load(); n != 4 {
+		if n := b.n.Load(); n != 4 {
 			t.Errorf("expected the assigned parser to parse 4 times, got: %d", n)
 		}
 		if n := defaultBuilds.Load(); n != 0 {
@@ -68,22 +72,22 @@ func TestDefaultParserLazyChild(t *testing.T) {
 		}
 	case "builder":
 		// the default parser has the builder the package set at start-up,
-		// whatever DefaultBuilder is when it first parses
-		DefaultBuilder = markBuilder{}
+		// whatever defaultBuilder is when it first parses
+		defaultBuilder = markBuilder{}
 		if r := ParseString(name); r.Title != "Show Title" {
 			t.Errorf("expected the builder of start-up, got title: %q", r.Title)
 		}
 		if r := NewParser().ParseRelease([]byte(name)); r.Title != "marked" {
 			t.Errorf("expected a new parser to have the builder set, got title: %q", r.Title)
 		}
-		DefaultBuilder = nil
+		defaultBuilder = nil
 		if r := ParseString(name); r.Group != "GRP" {
-			t.Errorf("expected group GRP with no DefaultBuilder, got: %q", r.Group)
+			t.Errorf("expected group GRP with no defaultBuilder, got: %q", r.Group)
 		}
 	case "copy":
 		// a copy made before the first parse parses as the default parser
 		// does, with what is built once for both
-		cp := *DefaultParser.(*TagParser)
+		cp := *DefaultParser
 		if r := cp.ParseRelease([]byte(name)); r.Group != "GRP" || r.Title != "Show Title" {
 			t.Errorf("expected the copy to parse, got title %q, group %q", r.Title, r.Group)
 		}
@@ -94,8 +98,8 @@ func TestDefaultParserLazyChild(t *testing.T) {
 			t.Errorf("expected the default parser to be built once, built %d times", n)
 		}
 		// a builder set on a copy is the copy's alone
-		cp2 := *DefaultParser.(*TagParser)
-		cp2.SetBuilder(markBuilder{})
+		cp2 := *DefaultParser
+		cp2.setBuilder(markBuilder{})
 		if r := cp2.ParseRelease([]byte(name)); r.Title != "marked" {
 			t.Errorf("expected the builder set on the copy, got title: %q", r.Title)
 		}
@@ -132,28 +136,50 @@ func TestDefaultParserLazyChild(t *testing.T) {
 				}
 			}
 		}
+	case "zero":
+		// zero Parsers that first parse at the same moment build what they
+		// parse with once between them, and the default parser shares it
+		const workers = 32
+		groups := make([]string, workers)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for w := range workers {
+			wg.Go(func() {
+				var p Parser
+				<-start
+				groups[w] = p.ParseRelease([]byte(name)).Group
+			})
+		}
+		close(start)
+		wg.Wait()
+		for w, group := range groups {
+			if group != "GRP" {
+				t.Errorf("worker %d: expected group GRP, got: %q", w, group)
+			}
+		}
+		if r := ParseString(name); r.Group != "GRP" {
+			t.Errorf("expected group GRP, got: %q", r.Group)
+		}
+		if n := defaultBuilds.Load(); n != 1 {
+			t.Errorf("expected one state for every zero Parser and the default parser, built %d times", n)
+		}
 	default:
 		t.Fatalf("unknown case %q", mode)
 	}
 }
 
-// countParser counts the parses it is asked for.
-type countParser struct {
-	Parser
+// countBuilder counts the releases it is asked to build.
+type countBuilder struct {
+	releaseBuilder
 	n atomic.Int32
 }
 
-func (p *countParser) Parse(src []byte) ([]Tag, int) {
-	p.n.Add(1)
-	return p.Parser.Parse(src)
-}
-
-func (p *countParser) ParseRelease(src []byte) Release {
-	p.n.Add(1)
-	return p.Parser.ParseRelease(src)
+func (b *countBuilder) Build(tags []nameTag, end int) Release {
+	b.n.Add(1)
+	return b.releaseBuilder.Build(tags, end)
 }
 
 // markBuilder builds every release with the title 'marked'.
 type markBuilder struct{}
 
-func (markBuilder) Build([]Tag, int) Release { return Release{Title: "marked"} }
+func (markBuilder) Build([]nameTag, int) Release { return Release{Title: "marked"} }

@@ -37,17 +37,17 @@ const ellipsis = "..."
 // The slice is as long as the tags it holds: measure counts them before they
 // are written. A name with nothing to cut or to join costs that count and the
 // one copy.
-func (p *tagParser) join(src []byte, start, end []Tag) ([]Tag, int) {
+func (p *tagParser) join(src []byte, start, end []nameTag) ([]nameTag, int) {
 	n, made, changed := p.measure(start, end)
 	if !changed {
-		tags := make([]Tag, len(start)+len(end))
+		tags := make([]nameTag, len(start)+len(end))
 		copy(tags, start)
 		for i, k := len(end), len(start); i > 0; i, k = i-1, k+1 {
 			tags[k] = end[i-1]
 		}
 		return tags, len(start)
 	}
-	j := joiner{p: p, src: src, dst: make([]Tag, 0, n), split: -1}
+	j := joiner{p: p, src: src, dst: make([]nameTag, 0, n), split: -1}
 	if made != 0 {
 		j.vs = make([]string, 2*made)
 	}
@@ -106,7 +106,7 @@ func (r *delimRun) tags() int {
 //
 // It reads the tags as joiner does, in the order of the name, and counts
 // where joiner writes.
-func (p *tagParser) measure(start, end []Tag) (n, made int, changed bool) {
+func (p *tagParser) measure(start, end []nameTag) (n, made int, changed bool) {
 	var run delimRun
 	// settled is whether the run at hand is the tags next gives for it,
 	// which are an ellipsis for each it begins with and one for the rest,
@@ -116,7 +116,7 @@ func (p *tagParser) measure(start, end []Tag) (n, made int, changed bool) {
 	// else, which stays as it is
 	var settled, last, hosted, alone bool
 	for k, total := 0, len(start)+len(end); k <= total; k++ {
-		var tag *Tag
+		var tag *nameTag
 		switch {
 		case k < len(start):
 			tag = &start[k]
@@ -125,7 +125,7 @@ func (p *tagParser) measure(start, end []Tag) (n, made int, changed bool) {
 		}
 		var lead, trail int
 		if tag != nil {
-			if s := tag.val(0); tag.typ == TagTypeDelim && s != "" {
+			if s := tag.val(0); tag.typ == tagTypeDelim && s != "" {
 				whole := len(s) <= len(ellipsis) || !strings.HasPrefix(s, ellipsis)
 				settled = whole && (run.pieces == 0 || settled && last)
 				hosted, last, alone = hosted || p.pooled && len(tag.v) > 1, s == ellipsis, run.pieces == 0
@@ -167,17 +167,17 @@ func (p *tagParser) measure(start, end []Tag) (n, made int, changed bool) {
 type joiner struct {
 	p   *tagParser
 	src []byte
-	dst []Tag
+	dst []nameTag
 	// run is the delimiters since the last tag that is none, and pieces how
 	// many delimiter tags and cut off delimiters it is made of.
 	run    string
 	pieces int
 	// host is a delimiter tag of the parse in run, whose values hold the
 	// first delimiter tag written for it in place of new ones.
-	host *Tag
+	host *nameTag
 	// alone is the delimiter tag of the parse that run is, when it is one
 	// and nothing else.
-	alone *Tag
+	alone *nameTag
 	// vs is room for the values of the delimiter tags that have no host, two
 	// each.
 	vs []string
@@ -190,8 +190,8 @@ type joiner struct {
 }
 
 // tag takes the next tag of the name.
-func (j *joiner) tag(tag *Tag) {
-	if s := tag.val(0); tag.typ == TagTypeDelim && s != "" {
+func (j *joiner) tag(tag *nameTag) {
+	if s := tag.val(0); tag.typ == tagTypeDelim && s != "" {
 		if j.host == nil && j.p.pooled && len(tag.v) > 1 {
 			j.host = tag
 		}
@@ -256,7 +256,7 @@ func (j *joiner) flush() {
 			v = make([]string, 2)
 		}
 		v[0], v[1] = s, s
-		j.dst = append(j.dst, Tag{typ: TagTypeDelim, v: v})
+		j.dst = append(j.dst, nameTag{typ: tagTypeDelim, v: v})
 		run, at = run[len(s):], at+len(s)
 	}
 	// a run that began in the part read from the start ends that part
@@ -281,15 +281,15 @@ func (j *joiner) flush() {
 // A meta tag is written in brackets, which are its text as the 'S' and the
 // 'E' of 'S01E02' are, and only the whitespace outside them is cut ('[Group]
 // ' in front of a title, ' [ABCD1234]' at the end of a name).
-func (p *tagParser) edges(tag *Tag) (lead, trail, vlead, vtrail int) {
-	if tag.typ == TagTypeWhitespace || len(tag.v) == 0 {
+func (p *tagParser) edges(tag *nameTag) (lead, trail, vlead, vtrail int) {
+	if tag.typ == tagTypeWhitespace || len(tag.v) == 0 {
 		return 0, 0, 0, 0
 	}
 	s := tag.v[0]
 	if s == "" || !p.isDelim[s[0]] && !p.isDelim[s[len(s)-1]] {
 		return 0, 0, 0, 0
 	}
-	if tag.typ == TagTypeMeta {
+	if tag.typ == tagTypeMeta {
 		for lead < len(s) && metaSpace(s[lead]) {
 			lead++
 		}

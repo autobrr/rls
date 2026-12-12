@@ -74,10 +74,10 @@ const (
 
 // technical reports whether typ is a type whose words are not words of a
 // title: what it claims, it holds.
-func technical(typ TagType) bool {
+func technical(typ tagType) bool {
 	switch typ {
-	case TagTypeResolution, TagTypeFrameRate, TagTypeCodec, TagTypeHDR, TagTypeBitDepth,
-		TagTypeSize, TagTypeVersion, TagTypeDisc, TagTypeContainer, TagTypeID:
+	case tagTypeResolution, tagTypeFrameRate, tagTypeCodec, tagTypeHDR, tagTypeBitDepth,
+		tagTypeSize, tagTypeVersion, tagTypeDisc, tagTypeContainer, tagTypeID:
 		return true
 	}
 	return false
@@ -95,11 +95,11 @@ const (
 )
 
 // strength returns how well the claim of a tag holds against a title.
-func strength(tag Tag) int {
+func strength(tag nameTag) int {
 	switch tag.typ {
-	case TagTypeLanguage, TagTypeOther, TagTypeCollection, TagTypePlatform, TagTypeArch:
+	case tagTypeLanguage, tagTypeOther, tagTypeCollection, tagTypePlatform, tagTypeArch:
 		return strengthWeak
-	case TagTypeSource, TagTypeAudio, TagTypeCut, TagTypeEdition, TagTypeGenre, TagTypeRegion:
+	case tagTypeSource, tagTypeAudio, tagTypeCut, tagTypeEdition, tagTypeGenre, tagTypeRegion:
 		if collisionProne(tag) {
 			return strengthWeak
 		}
@@ -110,11 +110,11 @@ func strength(tag Tag) int {
 
 // collisionProne reports whether tag is one of the few spellings of a firm
 // type that are ordinary words: 'Web', 'Uncut', 'dc'.
-func collisionProne(tag Tag) bool {
+func collisionProne(tag nameTag) bool {
 	switch t := tag.Text(); tag.typ {
-	case TagTypeSource:
+	case tagTypeSource:
 		return t == "Web"
-	case TagTypeCut:
+	case tagTypeCut:
 		return t == "Uncut" || strings.EqualFold(t, "dc")
 	}
 	return false
@@ -125,13 +125,13 @@ func collisionProne(tag Tag) bool {
 // broadcaster ('Japan Qualifying F1TV Live 1080p', 'Race F1TV Live+
 // International 2160p'). An 'IMAX' that opens the title of a video is still
 // a word, see openingCollection.
-func keeps(tag Tag) bool {
+func keeps(tag nameTag) bool {
 	switch tag.typ {
-	case TagTypeCollection:
+	case tagTypeCollection:
 		return tag.Collection() == "IMAX" || service(tag)
-	case TagTypeOther:
+	case tagTypeOther:
 		return tag.Other() == "REMiX"
-	case TagTypeLanguage:
+	case tagTypeLanguage:
 		return strings.HasPrefix(tag.Language(), "MULTi")
 	}
 	return false
@@ -141,8 +141,8 @@ func keeps(tag Tag) bool {
 // a title ('Going.Dutch', 'The.Italian.Job'). A row that says how a release is
 // dubbed or subtitled is none ('Naruto Shippuden Dubbed S01E01', 'Subbed',
 // 'Synced', 'HC', 'DL', 'VOSTFR').
-func languageName(tag Tag) bool {
-	if tag.typ != TagTypeLanguage {
+func languageName(tag nameTag) bool {
+	if tag.typ != tagTypeLanguage {
 		return false
 	}
 	switch s := tag.Language(); {
@@ -171,12 +171,12 @@ func capitals(s string) bool {
 // namedLikeWord reports whether tag is one of the few rows of a weak type
 // that are a word in front of a year or the numbering, even as the first or
 // the last word of the title: 'RED', 'CC', 'Amazon', 'MD', 'Restoration'.
-func namedLikeWord(tag Tag) bool {
+func namedLikeWord(tag nameTag) bool {
 	switch tag.typ {
-	case TagTypeCollection:
+	case tagTypeCollection:
 		c := tag.Collection()
 		return c == "CC" || c == "RED" || c == "AMZN" && strings.EqualFold(tag.Text(), "amazon")
-	case TagTypeOther:
+	case tagTypeOther:
 		return tag.Other() == "MD" || tag.Other() == "RESTORATiON"
 	}
 	return false
@@ -210,15 +210,15 @@ func tagWord(s string) bool {
 }
 
 // computeZones finds the zones of tags[:end].
-func computeZones(tags []Tag, end int) zones {
+func computeZones(tags []nameTag, end int) zones {
 	z := zones{end: end, anchor: end, tech: end, tail: -1}
 	// lead: whitespace, delimiters, site and group brackets, and brackets
 	// that hold tags
 	i := 0
 	for {
-		for ; i < end && tags[i].Is(TagTypeWhitespace, TagTypeDelim, TagTypeMeta); i++ {
+		for ; i < end && tags[i].Is(tagTypeWhitespace, tagTypeDelim, tagTypeMeta); i++ {
 		}
-		if i == end || i == 0 || !tags[i-1].Is(TagTypeDelim) || tags[i].Is(TagTypeText) {
+		if i == end || i == 0 || !tags[i-1].Is(tagTypeDelim) || tags[i].Is(tagTypeText) {
 			break
 		}
 		d := tags[i-1].v[0]
@@ -232,7 +232,7 @@ func computeZones(tags []Tag, end int) zones {
 		j, depth := i+1, 1
 		for ; j < end && depth > 0; j++ {
 			switch {
-			case tags[j].Is(TagTypeDelim):
+			case tags[j].Is(tagTypeDelim):
 				// the bracket may hold brackets ('[4K_HDR(2160P)+1080P]')
 				for _, c := range []byte(tags[j].v[0]) {
 					switch c {
@@ -245,9 +245,9 @@ func computeZones(tags []Tag, end int) zones {
 						break
 					}
 				}
-			case tags[j].Is(TagTypeText):
+			case tags[j].Is(tagTypeText):
 				words++
-			case !tags[j].Is(TagTypeWhitespace):
+			case !tags[j].Is(tagTypeWhitespace):
 				n++
 			}
 		}
@@ -257,14 +257,14 @@ func computeZones(tags []Tag, end int) zones {
 		i = j - 1
 	}
 	z.start = i
-	if end > 0 && tags[end-1].Is(TagTypeText) {
+	if end > 0 && tags[end-1].Is(tagTypeText) {
 		z.tail = end - 1
 	}
 	// the last date is the one that can end the title, the ones in front of
 	// it are numbers in the title ('2001.A.Space.Odyssey.1968')
 	date := -1
 	for j := end - 1; j > z.start; j-- {
-		if tags[j].Is(TagTypeDate) {
+		if tags[j].Is(tagTypeDate) {
 			date = j
 			break
 		}
@@ -283,23 +283,23 @@ func computeZones(tags []Tag, end int) zones {
 	var hyphen, joined, named bool
 	for j := z.start + 1; j < end; j++ {
 		typ := tags[j].typ
-		if typ == TagTypeDelim {
+		if typ == tagTypeDelim {
 			if joined = strings.Trim(tags[j].v[0], "_") == ""; !joined {
 				hyphen = strings.Contains(tags[j].v[0], "-")
 			}
 			continue
 		}
-		if typ == TagTypeSeries && titleRange(tags, j, end) {
+		if typ == tagTypeSeries && titleRange(tags, j, end) {
 			continue
 		}
-		if typ == TagTypeSource && !collisionProne(tags[j]) && hyphen && joined && named {
+		if typ == tagTypeSource && !collisionProne(tags[j]) && hyphen && joined && named {
 			if inner == -1 {
 				inner = j
 			}
 			continue
 		}
-		named = typ == TagTypeText || languageName(tags[j])
-		if typ == TagTypeSeries || typ == tagTypeUnit || j == date || technical(typ) || typ == TagTypeSource && !collisionProne(tags[j]) {
+		named = typ == tagTypeText || languageName(tags[j])
+		if typ == tagTypeSeries || typ == tagTypeUnit || j == date || technical(typ) || typ == tagTypeSource && !collisionProne(tags[j]) {
 			z.anchor = j
 			break
 		}
@@ -316,24 +316,24 @@ func computeZones(tags []Tag, end int) zones {
 	// the last date and the last numbering, of which the first is where the
 	// name is dated
 	z.dated = end
-	for _, typ := range [...]TagType{TagTypeDate, TagTypeSeries} {
+	for _, typ := range [...]tagType{tagTypeDate, tagTypeSeries} {
 		for j := end - 1; j >= 0; j-- {
 			if tags[j].typ == typ {
-				z.dated, z.numbered = min(z.dated, j), z.numbered || typ == TagTypeSeries
+				z.dated, z.numbered = min(z.dated, j), z.numbered || typ == tagTypeSeries
 				break
 			}
 		}
 	}
 	z.close = z.anchor
 	for j := z.start + 1; j < z.anchor; j++ {
-		if tags[j].Is(TagTypeDelim) && strings.ContainsAny(tags[j].v[0], "()[]{}") {
+		if tags[j].Is(tagTypeDelim) && strings.ContainsAny(tags[j].v[0], "()[]{}") {
 			z.close = j
 			break
 		}
 	}
 	z.last = z.start
 	for j := z.anchor - 1; j > z.start; j-- {
-		if tags[j].Is(TagTypeText) && !tagWord(tags[j].v[0]) || tags[j].Is(TagTypeSeries) {
+		if tags[j].Is(tagTypeText) && !tagWord(tags[j].v[0]) || tags[j].Is(tagTypeSeries) {
 			z.last = j
 			break
 		}
@@ -345,9 +345,9 @@ func computeZones(tags []Tag, end int) zones {
 // has its anchor at end, and no tag stands there when the name ends the tags
 // ('Show German]' built with every tag in the name). So the anchor is read
 // here alone, and is a tag of no type for such a name.
-func (z zones) anchorTag(tags []Tag) Tag {
+func (z zones) anchorTag(tags []nameTag) nameTag {
 	if z.anchor >= z.end {
-		return Tag{}
+		return nameTag{}
 	}
 	return tags[z.anchor]
 }
@@ -357,7 +357,7 @@ func (z zones) anchorTag(tags []Tag) Tag {
 // '17-26' of '[Erai-raws] Tatsuki Fujimoto 17-26 - 01 ~ 08', which names the
 // show where the '01 ~ 08' are its episodes. A range that starts at 1 is not
 // one, as that is how the episodes of a batch are written ('Show 01-12 - 13').
-func titleRange(tags []Tag, i, end int) bool {
+func titleRange(tags []nameTag, i, end int) bool {
 	if i < 2 || i+2 >= end {
 		return false
 	}
@@ -365,22 +365,22 @@ func titleRange(tags []Tag, i, end int) bool {
 	// the shape the episode range lexer gives, written tight ('17-26')
 	return len(tag.v) == 6 && tag.v[1] == "" && tag.v[2] == "" && tag.v[4] == "-" && !strings.ContainsAny(tag.v[0], " ~") &&
 		atoi(tag.v[3]) > 1 &&
-		tags[i-2].Is(TagTypeText) && tags[i-1].Is(TagTypeDelim) && tags[i-1].v[0] == " " &&
-		delim.Is(TagTypeDelim) && delim.v[0] == " - " && next.Is(TagTypeSeries) && next.val(1) == "" && next.wroteEpisode()
+		tags[i-2].Is(tagTypeText) && tags[i-1].Is(tagTypeDelim) && tags[i-1].v[0] == " " &&
+		delim.Is(tagTypeDelim) && delim.v[0] == " - " && next.Is(tagTypeSeries) && next.val(1) == "" && next.wroteEpisode()
 }
 
 // side returns what stands next to the tag at i in the direction of inc, its
 // position, and whether only dots, underscores and spaces are between. A
 // bracket between the two is a wall: what stands past it is no neighbour
 // ('Title [English Dub]', 'Title (Multi-Subs)'), the anchor included.
-func (z zones) side(tags []Tag, i, inc int) (side, int, bool) {
+func (z zones) side(tags []nameTag, i, inc int) (side, int, bool) {
 	plain := true
 	var wall bool
 	for i += inc; 0 <= i && i < z.end; i += inc {
 		switch {
-		case tags[i].Is(TagTypeWhitespace):
+		case tags[i].Is(tagTypeWhitespace):
 			continue
-		case tags[i].Is(TagTypeDelim):
+		case tags[i].Is(tagTypeDelim):
 			d := tags[i].v[0]
 			plain = plain && strings.Trim(d, "._ ") == ""
 			wall = wall || strings.ContainsAny(d, "()[]{}")
@@ -389,7 +389,7 @@ func (z zones) side(tags []Tag, i, inc int) (side, int, bool) {
 			return sideWall, i, plain
 		case i == z.anchor:
 			return sideAnchor, i, plain
-		case tags[i].Is(TagTypeText):
+		case tags[i].Is(tagTypeText):
 			switch {
 			case i == z.tail:
 				return sideTail, i, plain
@@ -408,7 +408,7 @@ func (z zones) side(tags []Tag, i, inc int) (side, int, bool) {
 // known yet, as it is read from the tags that settle leaves: see settleVideo
 // for the claims that need it. It returns the zones of the name, which
 // settleGroup reads the group in.
-func (b *TagBuilder) settle(r *Release) zones {
+func (b *tagBuilder) settle(r *Release) zones {
 	b.settleWindows(r)
 	b.settleDates(r)
 	tags, end := r.tags, r.end
@@ -417,8 +417,8 @@ func (b *TagBuilder) settle(r *Release) zones {
 	// titleRange, and so is every range of that shape behind it ('Show 17-26
 	// - 01 ~ 08 | Other 27-36 - 09 ~ 16')
 	for i := z.start + 1; i < end; i++ {
-		if tags[i].Is(TagTypeSeries) && (i < z.anchor || titleRange(tags, i, end)) {
-			tags[i] = tags[i].As(TagTypeText, nil)
+		if tags[i].Is(tagTypeSeries) && (i < z.anchor || titleRange(tags, i, end)) {
+			tags[i] = tags[i].As(tagTypeText, nil)
 		}
 	}
 	// the first word of a name is a word of its title, whatever it reads as
@@ -426,11 +426,11 @@ func (b *TagBuilder) settle(r *Release) zones {
 	// and neither is a genre in parentheses ('(Comedy) Title')
 	if i := z.start; i < end {
 		switch typ := tags[i].typ; {
-		case typ.Is(TagTypeResolution, TagTypeCodec, TagTypeHDR, TagTypeBitDepth),
-			typ == TagTypeGenre && !parenthesized(tags, i),
-			typ != TagTypeGenre && typ != TagTypeCollection && strength(tags[i]) != strengthNone,
-			typ == TagTypeCollection && namedLikeWord(tags[i]) && i < z.dated && z.dated != end:
-			tags[i] = tags[i].As(TagTypeText, nil)
+		case typ.Is(tagTypeResolution, tagTypeCodec, tagTypeHDR, tagTypeBitDepth),
+			typ == tagTypeGenre && !parenthesized(tags, i),
+			typ != tagTypeGenre && typ != tagTypeCollection && strength(tags[i]) != strengthNone,
+			typ == tagTypeCollection && namedLikeWord(tags[i]) && i < z.dated && z.dated != end:
+			tags[i] = tags[i].As(tagTypeText, nil)
 		}
 	}
 	// edge is the number of claims between the last word of the title and
@@ -448,23 +448,23 @@ func (b *TagBuilder) settle(r *Release) zones {
 	var source bool
 	for i := end - 1; i >= 0; i-- {
 		if i != z.start && strength(tags[i]) != strengthNone && word(tags, z, in, i, edge, source) {
-			tags[i] = tags[i].As(TagTypeText, nil)
+			tags[i] = tags[i].As(tagTypeText, nil)
 		}
-		source = source || tags[i].Is(TagTypeSource)
+		source = source || tags[i].Is(tagTypeSource)
 	}
 	// a name has a title. With no word in front of the anchor, the
 	// spellings that are ordinary words are it in a bracket too ('(Uncut)
 	// 2019', '[CC] 2019 1080p', '(MD) 2019'), and so is the collection that
 	// opens the name ('Hulu.2019.1080p.WEB', 'XXX.2002.NORDIC.PAL.DVDR',
 	// 'DSNP.S01E01.1080p')
-	if !slices.ContainsFunc(tags[:z.anchor], func(t Tag) bool { return t.Is(TagTypeText) }) {
+	if !slices.ContainsFunc(tags[:z.anchor], func(t nameTag) bool { return t.Is(tagTypeText) }) {
 		for i := 0; i < z.dated && z.dated != end; i++ {
-			if tag := tags[i]; collisionProne(tag) || namedLikeWord(tag) || z.numbered && tag.typ.Is(TagTypeArch, TagTypePlatform) {
-				tags[i] = tag.As(TagTypeText, nil)
+			if tag := tags[i]; collisionProne(tag) || namedLikeWord(tag) || z.numbered && tag.typ.Is(tagTypeArch, tagTypePlatform) {
+				tags[i] = tag.As(tagTypeText, nil)
 			}
 		}
-		if i := z.start; i < end && tags[i].Is(TagTypeCollection) {
-			tags[i] = tags[i].As(TagTypeText, nil)
+		if i := z.start; i < end && tags[i].Is(tagTypeCollection) {
+			tags[i] = tags[i].As(tagTypeText, nil)
 		}
 	}
 	return z
@@ -548,13 +548,13 @@ type span struct {
 // word reads a claim in it. This is the one reading of the brackets of a
 // name: the zones, the structure stage and the owner of the group all read
 // its result.
-func brackets(tags []Tag, buf []uint8, spans []span) ([]uint8, []span) {
+func brackets(tags []nameTag, buf []uint8, spans []span) ([]uint8, []span) {
 	in := append(buf, make([]uint8, len(tags))...)
 	var depth, open int
 	var by byte
 	for i, tag := range tags {
 		switch tag.typ {
-		case TagTypeMeta:
+		case tagTypeMeta:
 			if spans != nil && depth == 0 {
 				role := uint8(roleTags)
 				switch k, _ := tag.Meta(); k {
@@ -566,7 +566,7 @@ func brackets(tags []Tag, buf []uint8, spans []span) ([]uint8, []span) {
 				spans = append(spans, span{open: i, end: i + 1, meta: true, by: tag.val(0)[0], role: role})
 			}
 			continue
-		case TagTypeDelim:
+		case tagTypeDelim:
 		default:
 			continue
 		}
@@ -595,7 +595,7 @@ func brackets(tags []Tag, buf []uint8, spans []span) ([]uint8, []span) {
 
 // bracket sets in to the kinds of the bracket that holds tags[open:end], and
 // returns its role and the number of plain words in it.
-func bracket(tags []Tag, in []uint8, open, end int) (uint8, int) {
+func bracket(tags []nameTag, in []uint8, open, end int) (uint8, int) {
 	// list is where the bracket starts to list tags
 	list, claim := end, -1
 	var claims, words, others, numbers, seasons, dates, groups int
@@ -603,9 +603,9 @@ func bracket(tags []Tag, in []uint8, open, end int) (uint8, int) {
 loop:
 	for i := open; i < end; i++ {
 		switch tag := tags[i]; {
-		case tag.Is(TagTypeDelim, TagTypeWhitespace):
+		case tag.Is(tagTypeDelim, tagTypeWhitespace):
 			continue
-		case technical(tag.typ), tag.Is(TagTypeAudio, TagTypeChannels), tag.typ == TagTypeSource && !collisionProne(tag):
+		case technical(tag.typ), tag.Is(tagTypeAudio, tagTypeChannels), tag.typ == tagTypeSource && !collisionProne(tag):
 			// claim is the first of the claims right in front of it
 			if list = i; claim != -1 {
 				for j := claim; j < i; j++ {
@@ -616,7 +616,7 @@ loop:
 				list = claim
 			}
 			break loop
-		case tag.Is(TagTypeText) && !tagWord(tag.v[0]):
+		case tag.Is(tagTypeText) && !tagWord(tag.v[0]):
 			words++
 			switch s := tag.v[0]; {
 			case len(s) <= 4 && strings.Trim(s, "0123456789") == "":
@@ -631,13 +631,13 @@ loop:
 			continue
 		default:
 			switch others++; {
-			case tag.typ == TagTypeSeries && !tag.wroteEpisode():
+			case tag.typ == tagTypeSeries && !tag.wroteEpisode():
 				seasons++
-			case tag.typ == TagTypeSeries:
+			case tag.typ == tagTypeSeries:
 				numbers++
-			case tag.typ == TagTypeDate:
+			case tag.typ == tagTypeDate:
 				dates++
-			case tag.typ == TagTypeGroup:
+			case tag.typ == tagTypeGroup:
 				groups++
 			}
 		}
@@ -702,7 +702,7 @@ func isChecksum(s string) bool {
 // those are a music source among the words of the title and a streaming
 // service or a channel that opens it. A word leaves its field, which is then
 // read from the tags that are left.
-func (b *TagBuilder) settleVideo(r *Release) {
+func (b *tagBuilder) settleVideo(r *Release) {
 	if !r.Type.Is(Movie, Series, Episode) {
 		return
 	}
@@ -710,7 +710,7 @@ func (b *TagBuilder) settleVideo(r *Release) {
 		r.Source = sourceOf(r.tags)
 	}
 	if i := openingCollection(r.tags); i != -1 {
-		r.tags[i] = r.tags[i].As(TagTypeText, nil)
+		r.tags[i] = r.tags[i].As(tagTypeText, nil)
 		r.Collection = collectionOf(r.tags)
 	}
 }
@@ -728,31 +728,31 @@ func (b *TagBuilder) settleVideo(r *Release) {
 // [1080p WEB-DL]'), and end at a delimiter other than a separator: a source in
 // parentheses after the title is not one of them ('Artist - Live At Wembley
 // (CD) 2020 1080p WEB').
-func musicSourceWords(tags []Tag) bool {
+func musicSourceWords(tags []nameTag) bool {
 	first, end, text := -1, len(tags), false
 loop:
 	for i, tag := range tags {
 		switch {
-		case tag.Is(TagTypeText):
+		case tag.Is(tagTypeText):
 			text = true
-		case !text, tag.Is(TagTypeWhitespace):
-		case tag.Is(TagTypeSource) && tag.InfoType() == Music:
+		case !text, tag.Is(tagTypeWhitespace):
+		case tag.Is(tagTypeSource) && tag.InfoType() == Music:
 			if first == -1 {
 				first = i
 			}
-		case !tag.Is(TagTypeDelim) || strings.Trim(tag.Delim(), " ._") != "":
+		case !tag.Is(tagTypeDelim) || strings.Trim(tag.Delim(), " ._") != "":
 			end = i
 			break loop
 		}
 	}
-	if first == -1 || !slices.ContainsFunc(tags[end:], func(tag Tag) bool {
-		return tag.Is(TagTypeSource) && tag.InfoType() != Music
+	if first == -1 || !slices.ContainsFunc(tags[end:], func(tag nameTag) bool {
+		return tag.Is(tagTypeSource) && tag.InfoType() != Music
 	}) {
 		return false
 	}
 	for i := first; i < end; i++ {
-		if tags[i].Is(TagTypeSource) {
-			tags[i] = tags[i].As(TagTypeText, nil)
+		if tags[i].Is(tagTypeSource) {
+			tags[i] = tags[i].As(tagTypeText, nil)
 		}
 	}
 	return true
@@ -771,7 +771,7 @@ loop:
 // ('AMZN.S01E01'). An F1 broadcaster is never a word ('F1TV.Formula1.2024.
 // Round19'). A publisher of a tutorial or a book is not a video, and stays
 // its collection ('Lynda.com.Setting.Up.MySQL').
-func openingCollection(tags []Tag) int {
+func openingCollection(tags []nameTag) int {
 	// a bracket is a meta tag, or delimiters around tags ('[DSD] Show - 01',
 	// '[Group].[1080p].Show.-.01', '[Group] [1080p] [WEB-DL] Show - 01'). A
 	// delimiter that closes one bracket can open the next ('] [')
@@ -779,8 +779,8 @@ func openingCollection(tags []Tag) int {
 loop:
 	for ; i < len(tags); i++ {
 		switch tag := tags[i]; {
-		case tag.Is(TagTypeMeta):
-		case tag.Is(TagTypeWhitespace, TagTypeDelim):
+		case tag.Is(tagTypeMeta):
+		case tag.Is(tagTypeWhitespace, tagTypeDelim):
 			d := tag.Delim()
 			if !inside && strings.Trim(d, " ._[]") != "" {
 				return -1
@@ -793,8 +793,8 @@ loop:
 			break loop
 		}
 	}
-	if i+2 >= len(tags) || !tags[i].Is(TagTypeCollection) || service(tags[i]) || !tags[i+1].Is(TagTypeDelim) ||
-		strings.Trim(tags[i+1].Delim(), " ._") != "" || !tags[i+2].Is(TagTypeText) {
+	if i+2 >= len(tags) || !tags[i].Is(tagTypeCollection) || service(tags[i]) || !tags[i+1].Is(tagTypeDelim) ||
+		strings.Trim(tags[i+1].Delim(), " ._") != "" || !tags[i+2].Is(tagTypeText) {
 		return -1
 	}
 	return i
@@ -802,10 +802,10 @@ loop:
 
 // sourceOf returns the source of a release with tags: the first one, or a more
 // precise one after a CD or a DVD, see preciser.
-func sourceOf(tags []Tag) Source {
+func sourceOf(tags []nameTag) Source {
 	var source Source
 	for _, tag := range tags {
-		if tag.Is(TagTypeSource) && preciser(source, tag.Source()) {
+		if tag.Is(tagTypeSource) && preciser(source, tag.Source()) {
 			source = Source(tag.Source())
 		}
 	}
@@ -813,9 +813,9 @@ func sourceOf(tags []Tag) Source {
 }
 
 // collectionOf returns the first collection in tags.
-func collectionOf(tags []Tag) string {
+func collectionOf(tags []nameTag) string {
 	for _, tag := range tags {
-		if tag.Is(TagTypeCollection) {
+		if tag.Is(tagTypeCollection) {
 			return tag.Collection()
 		}
 	}
@@ -826,15 +826,15 @@ func collectionOf(tags []Tag) string {
 // words tags again, and reports whether there was one. It is for a name with
 // no other sign of what it is, where the word is the sign ('Some Tool
 // MacOS'). A 'Windows' that settleWindows read as a word stays one.
-func (b *TagBuilder) unsettle(r *Release) bool {
+func (b *tagBuilder) unsettle(r *Release) bool {
 	var found bool
 	for i := len(r.tags); i > 0; i-- {
-		if r.tags[i-1].Was(TagTypePlatform, TagTypeArch) {
+		if r.tags[i-1].Was(tagTypePlatform, tagTypeArch) {
 			r.tags[i-1], found = r.tags[i-1].Revert(), true
 			switch r.tags[i-1].TagType() {
-			case TagTypePlatform:
+			case tagTypePlatform:
 				r.Platform = r.tags[i-1].Platform()
-			case TagTypeArch:
+			case tagTypeArch:
 				r.Arch = r.tags[i-1].Arch()
 			}
 		}
@@ -848,10 +848,10 @@ func (b *TagBuilder) unsettle(r *Release) bool {
 // hold. A date that opens the name with no other after it is its title
 // ('2012.1080p.BluRay.x264-GRP'), unless a parenthesis opens in front of it
 // ('(2012) Title').
-func (b *TagBuilder) settleDates(r *Release) {
+func (b *tagBuilder) settleDates(r *Release) {
 	last := -1
 	for i := r.end; i > 0; i-- {
-		if r.tags[i-1].Is(TagTypeDate) {
+		if r.tags[i-1].Is(tagTypeDate) {
 			last = i - 1
 			break
 		}
@@ -860,16 +860,16 @@ func (b *TagBuilder) settleDates(r *Release) {
 		return
 	}
 	first := 0
-	for ; first < r.end && r.tags[first].Is(TagTypeWhitespace, TagTypeDelim); first++ {
+	for ; first < r.end && r.tags[first].Is(tagTypeWhitespace, tagTypeDelim); first++ {
 	}
-	if first == last && !(peek(r.tags, first-1, TagTypeDelim) && strings.HasSuffix(r.tags[first-1].Delim(), "(")) {
-		r.tags[first] = r.tags[first].As(TagTypeText, nil)
+	if first == last && !(peek(r.tags, first-1, tagTypeDelim) && strings.HasSuffix(r.tags[first-1].Delim(), "(")) {
+		r.tags[first] = r.tags[first].As(tagTypeText, nil)
 		return
 	}
 	r.dates = append(r.dates, last)
 	for i := last; i > 0; i-- {
-		if r.tags[i-1].Is(TagTypeDate) {
-			r.tags[i-1], r.dates = r.tags[i-1].As(TagTypeText, nil), append(r.dates, i-1)
+		if r.tags[i-1].Is(tagTypeDate) {
+			r.tags[i-1], r.dates = r.tags[i-1].As(tagTypeText, nil), append(r.dates, i-1)
 		}
 	}
 }
@@ -883,36 +883,36 @@ func (b *TagBuilder) settleDates(r *Release) {
 // ('Movie.2019.1080p.WEB.H264-GRP [Windows]'). It goes back to plain text,
 // which unsettle does not make a platform again, and it is a word for
 // every zone that is read after it.
-func (b *TagBuilder) settleWindows(r *Release) {
-	media := slices.ContainsFunc(r.tags, func(tag Tag) bool {
+func (b *tagBuilder) settleWindows(r *Release) {
+	media := slices.ContainsFunc(r.tags, func(tag nameTag) bool {
 		return tag.Is(
-			TagTypeSeries,
-			TagTypeSource,
-			TagTypeResolution,
-			TagTypeFrameRate,
-			TagTypeCodec,
-			TagTypeHDR,
-			TagTypeBitDepth,
-			TagTypeAudio,
-			TagTypeChannels,
+			tagTypeSeries,
+			tagTypeSource,
+			tagTypeResolution,
+			tagTypeFrameRate,
+			tagTypeCodec,
+			tagTypeHDR,
+			tagTypeBitDepth,
+			tagTypeAudio,
+			tagTypeChannels,
 		)
 	})
 	for i, depth := 0, 0; i < len(r.tags); i++ {
 		tag := r.tags[i]
 		switch {
-		case tag.Is(TagTypeDelim):
+		case tag.Is(tagTypeDelim):
 			depth = bracketDepth(tag.Delim(), depth)
-		case tag.Is(TagTypePlatform) && tag.Platform() == "Windows" &&
+		case tag.Is(tagTypePlatform) && tag.Platform() == "Windows" &&
 			(media || depth == 0 || !listItem(r.tags, i) || !closingBrackets(r.tags, i, depth)):
-			r.tags[i] = NewTag(TagTypeText, nil, []byte(tag.v[0]), []byte(tag.v[0]))
+			r.tags[i] = makeTag(tagTypeText, nil, []byte(tag.v[0]), []byte(tag.v[0]))
 		}
 	}
 }
 
 // listItem reports whether the tag at i is a whole item of a list in brackets,
 // with a bracket, a '/' or a ',' on either side of it ('[Windows / English]').
-func listItem(tags []Tag, i int) bool {
-	if !peek(tags, i-1, TagTypeDelim) || !peek(tags, i+1, TagTypeDelim) {
+func listItem(tags []nameTag, i int) bool {
+	if !peek(tags, i-1, tagTypeDelim) || !peek(tags, i+1, tagTypeDelim) {
 		return false
 	}
 	prev, next := strings.TrimRight(tags[i-1].Delim(), " "), strings.TrimLeft(tags[i+1].Delim(), " ")
@@ -922,12 +922,12 @@ func listItem(tags []Tag, i int) bool {
 
 // closingBrackets reports whether nothing but brackets follows the tag at i,
 // which depth brackets hold.
-func closingBrackets(tags []Tag, i, depth int) bool {
+func closingBrackets(tags []nameTag, i, depth int) bool {
 	for i++; i < len(tags); i++ {
 		switch {
-		case tags[i].Is(TagTypeDelim):
+		case tags[i].Is(tagTypeDelim):
 			depth = bracketDepth(tags[i].Delim(), depth)
-		case tags[i].Is(TagTypeWhitespace, TagTypeExt):
+		case tags[i].Is(tagTypeWhitespace, tagTypeExt):
 		case depth == 0:
 			return false
 		}
@@ -956,7 +956,7 @@ func closingBrackets(tags []Tag, i, depth int) bool {
 // reads 15 the other way from what they mean: 'Baby.Einstein.Baby.Noah.
 // English.2004', a tag, and the 14 releases of 'The.Good.German.2006', a
 // word.
-func langBeforeYear(tag Tag) bool {
+func langBeforeYear(tag nameTag) bool {
 	return tag.Language() != "GERMAN" && tag.v[0] == tag.InfoTitle()
 }
 
@@ -989,31 +989,31 @@ func langBeforeYear(tag Tag) bool {
 // The caller has checked that the claim stands alone: two claims in a row
 // are tags ('UNCUT.German.2016'), and so is one set off by a hyphen or a
 // bracket ('-Proper-2012-GRP').
-func edgeWord(tags []Tag, z zones, m int) bool {
+func edgeWord(tags []nameTag, z zones, m int) bool {
 	tag := tags[m]
 	s := tag.v[0]
-	if len(strings.FieldsFunc(s, isAnyDelim)) != 1 || tag.typ != TagTypeRegion && capitals(s) ||
-		!slices.ContainsFunc(tags[z.start:m], func(t Tag) bool { return t.Is(TagTypeText) && mixedCase(t.v[0]) }) {
+	if len(strings.FieldsFunc(s, isAnyDelim)) != 1 || tag.typ != tagTypeRegion && capitals(s) ||
+		!slices.ContainsFunc(tags[z.start:m], func(t nameTag) bool { return t.Is(tagTypeText) && mixedCase(t.v[0]) }) {
 		return false
 	}
 	anchor := z.anchorTag(tags)
-	numbering := anchor.Is(TagTypeSeries)
+	numbering := anchor.Is(tagTypeSeries)
 	// behind is the numbering, or the numbering right behind the year
 	behind := numbering
 	if sd, k, plain := z.side(tags, z.anchor, +1); !behind && plain && sd == sideTag {
-		behind = tags[k].Is(TagTypeSeries)
+		behind = tags[k].Is(tagTypeSeries)
 	}
 	switch tag.typ {
-	case TagTypeLanguage:
+	case tagTypeLanguage:
 		// a numbering written in a language says the release is in it
 		// ('Robocop.German.Staffel1')
 		if numbering && tag.Language() == "GERMAN" && len(anchor.v[0]) >= 7 && strings.EqualFold(anchor.v[0][:7], "staffel") {
 			return false
 		}
 		return languageName(tag) && (numbering || langBeforeYear(tag))
-	case TagTypeRegion:
+	case tagTypeRegion:
 		return !behind
-	case TagTypeOther:
+	case tagTypeOther:
 		return !behind || tag.Other() != "COMPLETE"
 	}
 	return true
@@ -1032,7 +1032,7 @@ func mixedCase(s string) bool {
 // word reports whether the claim at m is a word. in is the kind of bracket
 // each tag stands in, edge the number of claims between the last word of the
 // title and the anchor, and source whether a source stands behind the claim.
-func word(tags []Tag, z zones, in []uint8, m, edge int, source bool) bool {
+func word(tags []nameTag, z zones, in []uint8, m, edge int, source bool) bool {
 	tag := tags[m]
 	if keeps(tag) {
 		return false
@@ -1040,7 +1040,7 @@ func word(tags []Tag, z zones, in []uint8, m, edge int, source bool) bool {
 	// a record is marked as a bootleg between hyphens or in parentheses
 	// ('-Bootleg-', '(Bootleg)'), and the word is a word anywhere else
 	// ('The.Bootleg.Series')
-	if tag.typ == TagTypeOther && tag.Other() == "BOOTLEG" && !wrapped(tags, m) {
+	if tag.typ == tagTypeOther && tag.Other() == "BOOTLEG" && !wrapped(tags, m) {
 		return true
 	}
 	// the spellings that are ordinary words are words anywhere in front of
@@ -1049,7 +1049,7 @@ func word(tags []Tag, z zones, in []uint8, m, edge int, source bool) bool {
 	// what a programme runs on in front of the numbering ('Halt.and.Catch.
 	// Fire.Mac.S01E01'). Not in a bracket, which lists tags ('- 1157
 	// [Web][MKV]')
-	if m < z.dated && z.dated != z.end && (collisionProne(tag) || namedLikeWord(tag) || z.numbered && tag.typ.Is(TagTypeArch, TagTypePlatform)) &&
+	if m < z.dated && z.dated != z.end && (collisionProne(tag) || namedLikeWord(tag) || z.numbered && tag.typ.Is(tagTypeArch, tagTypePlatform)) &&
 		in[m] == bracketNone {
 		return true
 	}
@@ -1059,14 +1059,14 @@ func word(tags []Tag, z zones, in []uint8, m, edge int, source bool) bool {
 	if weak && in[m] != bracketNone {
 		// name is whether the claim can name something: a language can, and
 		// a word for how the release is dubbed or subtitled cannot
-		name := tag.typ != TagTypeLanguage || languageName(tag)
+		name := tag.typ != tagTypeLanguage || languageName(tag)
 		switch {
 		// the word behind a claim can belong to it, and the two are a tag
 		// wherever the bracket stands ('[English Dub]', '(Eng Subs)', 'Title
 		// [Unofficial English Subtitle Scripts][KOTEX]', '{English Subbed,
 		// Missing Last Ep}')
 		case right != sideWall && rplain && ri < z.end &&
-			(tags[ri].Is(TagTypeText) && tagWord(tags[ri].v[0]) || tags[ri].Is(TagTypeLanguage) && !languageName(tags[ri])):
+			(tags[ri].Is(tagTypeText) && tagWord(tags[ri].v[0]) || tags[ri].Is(tagTypeLanguage) && !languageName(tags[ri])):
 			return false
 		// a bracket lists tags from its first source, audio or technical tag
 		// on ('(BD 1080p HEVC English Judas)')
@@ -1090,7 +1090,7 @@ func word(tags []Tag, z zones, in []uint8, m, edge int, source bool) bool {
 		// (English)_Track_1'), and then not next to a bracket of tags
 		// ('Sub[FRE][ENG][ITA][ARA].1080p')
 		case in[m] == bracketLone:
-			if !languageName(tag) || !peek(tags[:z.end], li, TagTypeText) || !peek(tags[:z.end], ri, TagTypeText) {
+			if !languageName(tag) || !peek(tags[:z.end], li, tagTypeText) || !peek(tags[:z.end], ri, tagTypeText) {
 				return false
 			}
 		// a word behind the claim makes the two a phrase ('(Japanese
@@ -1122,10 +1122,10 @@ func word(tags []Tag, z zones, in []uint8, m, edge int, source bool) bool {
 	}
 	// a tag of a scene record has a field to itself, see fieldWord
 	if languageName(tag) && m < z.anchor && li == z.last && left == sideWord && fieldWord(tags, m) &&
-		!(capitals(tag.v[0]) && slices.ContainsFunc(tags[z.start:m], func(t Tag) bool { return t.Is(TagTypeText) && mixedCase(t.v[0]) })) {
+		!(capitals(tag.v[0]) && slices.ContainsFunc(tags[z.start:m], func(t nameTag) bool { return t.Is(tagTypeText) && mixedCase(t.v[0]) })) {
 		return true
 	}
-	numbered := z.anchorTag(tags).Is(TagTypeDate, TagTypeSeries)
+	numbered := z.anchorTag(tags).Is(tagTypeDate, tagTypeSeries)
 	switch {
 	// title: a word follows before the anchor, in a bracket or not
 	// ('Bang_(Japanese_Version)-JA-DVDRip', 'Buzzcocks-French_(US_Version)-
@@ -1156,7 +1156,7 @@ func word(tags []Tag, z zones, in []uint8, m, edge int, source bool) bool {
 	// it is in front of a year ('Johnny English (2003)'). In front of any
 	// other bracket it is a tag ('Movie Title German (DL) 2019',
 	// 'Show.Name.German.(S01).COMPLETE')
-	case z.last < m && m < z.close && z.close+1 == z.anchor && z.anchorTag(tags).Is(TagTypeDate):
+	case z.last < m && m < z.close && z.close+1 == z.anchor && z.anchorTag(tags).Is(tagTypeDate):
 		if languageName(tag) && edge == 1 && left == sideWord && lplain && edgeWord(tags, z, m) {
 			return true
 		}
@@ -1167,7 +1167,7 @@ func word(tags []Tag, z zones, in []uint8, m, edge int, source bool) bool {
 	// it is a tag ('Show.S01E02.GERMAN.1080p'), and so is one with a single
 	// word ('S01E02.English.Dub'). No bracket is between any of them, which
 	// side reports as a wall
-	case z.anchor < m && m < z.tech && left == sideAnchor && numbered && tag.typ.Is(TagTypeLanguage, TagTypeCollection, TagTypeRegion):
+	case z.anchor < m && m < z.tech && left == sideAnchor && numbered && tag.typ.Is(tagTypeLanguage, tagTypeCollection, tagTypeRegion):
 		if right == sideWord {
 			if r2, _, _ := z.side(tags, ri, +1); r2 == sideWord {
 				return true
@@ -1176,7 +1176,7 @@ func word(tags []Tag, z zones, in []uint8, m, edge int, source bool) bool {
 	}
 	between := left == sideWord && right == sideWord
 	switch tag.typ {
-	case TagTypeRegion, TagTypeLanguage, TagTypePlatform:
+	case tagTypeRegion, tagTypeLanguage, tagTypePlatform:
 		// a claim on either side of a 'vs' is one of the two sides of a
 		// match ('Canada.Vs.USA.1080p', 'Ajax.vs.PSV.720p')
 		if left == sideWord && lplain && versus(tags, z, li) || right == sideWord && rplain && versus(tags, z, ri) {
@@ -1186,20 +1186,20 @@ func word(tags []Tag, z zones, in []uint8, m, edge int, source bool) bool {
 		// ('Tennis.US.Open.2025'), where a note in brackets names the
 		// region it means ('(Contains the UK dub)'). The words must have
 		// been read as words, which keeps the region in 'Videogame EUR NSW'
-		if tag.typ == TagTypeRegion {
+		if tag.typ == tagTypeRegion {
 			return between && lplain && rplain && !tags[li].Retyped() && !tags[ri].Retyped() && in[m] == bracketNone
 		}
-	case TagTypeSource:
+	case tagTypeSource:
 		// a release names its source once amongst its tags: a bare web
 		// after a word is a word when a source follows ('A.Dark.Web.1080p.
 		// WEBRip')
 		return tag.Source() == "WEB" && source && wordBefore(tags, m)
-	case TagTypeCut:
+	case tagTypeCut:
 		// 'Extended.Highlights' names the programme and not a cut of it
 		// ('Arsenal.vs.Liverpool.Extended.Highlights.1080p')
 		return strings.EqualFold(tag.v[0], "extended") && rplain && ri < z.end &&
-			tags[ri].Is(TagTypeText, TagTypeOther) && strings.EqualFold(tags[ri].v[0], "highlights")
-	case TagTypeAudio:
+			tags[ri].Is(tagTypeText, tagTypeOther) && strings.EqualFold(tags[ri].v[0], "highlights")
+	case tagTypeAudio:
 		// a bare 'dual' is the audio tag next to tags or a bracket, and a
 		// word between two words ('Freestyle.Dual.Moguls')
 		return strings.EqualFold(tag.v[0], "dual") && between && lplain && rplain
@@ -1216,13 +1216,13 @@ func word(tags []Tag, z zones, in []uint8, m, edge int, source bool) bool {
 // neighbours of the claim and lplain and rplain whether a plain delimiter
 // joins them, as side gives them. The second of the two may have been read as
 // a word already.
-func pairedClaim(tags []Tag, z zones, m, li, ri int, lplain, rplain bool) bool {
-	other := func(t Tag) bool {
+func pairedClaim(tags []nameTag, z zones, m, li, ri int, lplain, rplain bool) bool {
+	other := func(t nameTag) bool {
 		typ := t.typ
-		if typ == TagTypeText && t.Retyped() {
+		if typ == tagTypeText && t.Retyped() {
 			typ = t.Prev()
 		}
-		return typ.Is(TagTypeOther, TagTypeCollection, TagTypePlatform, TagTypeArch, TagTypeSource, TagTypeAudio, TagTypeCut, TagTypeEdition, TagTypeGenre, TagTypeRegion)
+		return typ.Is(tagTypeOther, tagTypeCollection, tagTypePlatform, tagTypeArch, tagTypeSource, tagTypeAudio, tagTypeCut, tagTypeEdition, tagTypeGenre, tagTypeRegion)
 	}
 	first := m
 	switch {
@@ -1236,17 +1236,17 @@ func pairedClaim(tags []Tag, z zones, m, li, ri int, lplain, rplain bool) bool {
 		return false
 	}
 	_, k, _ := z.side(tags, first, -1)
-	return k >= 0 && tags[k].Is(TagTypeText)
+	return k >= 0 && tags[k].Is(tagTypeText)
 }
 
 // recordWord reports whether tag names a record with the language in front
 // of it: 'EP' or 'LP' ('The_Russian_EP', 'Excuse_My_English_EP') and a remix
 // ('The_Italian_Remixes').
-func recordWord(tag Tag) bool {
+func recordWord(tag nameTag) bool {
 	switch tag.typ {
-	case TagTypeSource:
+	case tagTypeSource:
 		return tag.Source() == "EP" || tag.Source() == "LP"
-	case TagTypeOther:
+	case tagTypeOther:
 		return tag.Other() == "REMiX"
 	}
 	return false
@@ -1255,16 +1255,16 @@ func recordWord(tag Tag) bool {
 // editionClaim reports whether tag is a claim that a language in front of it
 // describes, as it says where an edition is from: 'Japanese_Import',
 // 'Russian_Reissue', 'Spanish_Retail', 'French_CDM', 'Japanese_Bonus_Tracks'.
-func editionClaim(tag Tag) bool {
-	return strength(tag) != strengthNone && tag.typ != TagTypeLanguage && !recordWord(tag)
+func editionClaim(tag nameTag) bool {
+	return strength(tag) != strengthNone && tag.typ != tagTypeLanguage && !recordWord(tag)
 }
 
 // fieldOpens reports whether the field of a scene record that the tag at m
 // stands in opens after a hyphen: only underscores join it to what is in
 // front of it, back to a delimiter with a hyphen.
-func fieldOpens(tags []Tag, m int) bool {
+func fieldOpens(tags []nameTag, m int) bool {
 	for i := m - 1; i >= 0; i-- {
-		if d := tags[i].v[0]; tags[i].Is(TagTypeDelim) && strings.Trim(d, "_") != "" {
+		if d := tags[i].v[0]; tags[i].Is(tagTypeDelim) && strings.Trim(d, "_") != "" {
 			return strings.Contains(d, "-")
 		}
 	}
@@ -1297,18 +1297,18 @@ func fieldOpens(tags []Tag, m int) bool {
 // The caller leaves a language in capitals a tag in a name that is not
 // written in them ('Acda_en_de_Munnik-Deel_2_Life_is_what_happens_to_you_
 // DUTCH-2CD-2002').
-func fieldWord(tags []Tag, m int) bool {
-	if !peek(tags, m-1, TagTypeDelim) || strings.Trim(tags[m-1].v[0], "_") != "" {
+func fieldWord(tags []nameTag, m int) bool {
+	if !peek(tags, m-1, tagTypeDelim) || strings.Trim(tags[m-1].v[0], "_") != "" {
 		return false
 	}
 	// to where the field closes
 	i, n := m+1, 0
 	for ; i < len(tags); i++ {
 		switch tag := tags[i]; {
-		case tag.Is(TagTypeDelim) && strings.Trim(tag.v[0], "_") == "":
+		case tag.Is(tagTypeDelim) && strings.Trim(tag.v[0], "_") == "":
 			continue
-		case tag.Is(TagTypeDelim):
-		case n < 2 && (tag.Is(TagTypeText) && tagWord(tag.v[0]) || recordWord(tag)):
+		case tag.Is(tagTypeDelim):
+		case n < 2 && (tag.Is(tagTypeText) && tagWord(tag.v[0]) || recordWord(tag)):
 			n++
 			continue
 		default:
@@ -1316,10 +1316,10 @@ func fieldWord(tags []Tag, m int) bool {
 		}
 		break
 	}
-	if i+1 >= len(tags) || !strings.ContainsAny(tags[i].v[0], "-([{") || tags[i+1].Is(TagTypeGroup, TagTypeDelim, TagTypeWhitespace) {
+	if i+1 >= len(tags) || !strings.ContainsAny(tags[i].v[0], "-([{") || tags[i+1].Is(tagTypeGroup, tagTypeDelim, tagTypeWhitespace) {
 		return false
 	}
-	if lang := tags[m].Language(); n == 0 && slices.ContainsFunc(tags[i+1:], func(t Tag) bool { return t.Is(TagTypeLanguage) && t.Language() == lang }) {
+	if lang := tags[m].Language(); n == 0 && slices.ContainsFunc(tags[i+1:], func(t nameTag) bool { return t.Is(tagTypeLanguage) && t.Language() == lang }) {
 		return false
 	}
 	return fieldOpens(tags, m)
@@ -1327,8 +1327,8 @@ func fieldWord(tags []Tag, m int) bool {
 
 // wrapped reports whether the tag at m stands between two hyphens or in
 // parentheses.
-func wrapped(tags []Tag, m int) bool {
-	if !peek(tags, m-1, TagTypeDelim) || !peek(tags, m+1, TagTypeDelim) {
+func wrapped(tags []nameTag, m int) bool {
+	if !peek(tags, m-1, tagTypeDelim) || !peek(tags, m+1, tagTypeDelim) {
 		return false
 	}
 	prev, next := tags[m-1].Delim(), tags[m+1].Delim()
@@ -1337,10 +1337,10 @@ func wrapped(tags []Tag, m int) bool {
 
 // wordBefore reports whether a word stands in front of the tag at m, across
 // delimiters and brackets.
-func wordBefore(tags []Tag, m int) bool {
+func wordBefore(tags []nameTag, m int) bool {
 	for m--; m >= 0; m-- {
-		if !tags[m].Is(TagTypeDelim, TagTypeWhitespace) {
-			return tags[m].Is(TagTypeText)
+		if !tags[m].Is(tagTypeDelim, tagTypeWhitespace) {
+			return tags[m].Is(tagTypeText)
 		}
 	}
 	return false
@@ -1348,13 +1348,13 @@ func wordBefore(tags []Tag, m int) bool {
 
 // versus reports whether the word at v stands between the two sides of a
 // match ('Canada.Vs.USA').
-func versus(tags []Tag, z zones, v int) bool {
-	if !tags[v].Is(TagTypeText) || tags[v].Retyped() || !isVersus(tags[v].v[0]) {
+func versus(tags []nameTag, z zones, v int) bool {
+	if !tags[v].Is(tagTypeText) || tags[v].Retyped() || !isVersus(tags[v].v[0]) {
 		return false
 	}
 	for _, inc := range [...]int{-1, +1} {
 		sd, k, plain := z.side(tags, v, inc)
-		if !plain || sd == sideNone || sd == sideWall || !tags[k].Is(TagTypeText, TagTypeRegion, TagTypeLanguage, TagTypePlatform) {
+		if !plain || sd == sideNone || sd == sideWall || !tags[k].Is(tagTypeText, tagTypeRegion, tagTypeLanguage, tagTypePlatform) {
 			return false
 		}
 	}
@@ -1381,8 +1381,8 @@ func isVersus(s string) bool {
 // is not a word of a title, so it stays a collection between words ('Japan
 // Qualifying F1TV Live 1080p', 'Race F1TV Live+International 2160p'). Other
 // services are words when between words ('Show.S01E02.Watch.on.ZEE5.Today').
-func service(tag Tag) bool {
-	if !tag.Is(TagTypeCollection) {
+func service(tag nameTag) bool {
+	if !tag.Is(tagTypeCollection) {
 		return false
 	}
 	switch tag.Collection() {
@@ -1394,7 +1394,7 @@ func service(tag Tag) bool {
 
 // parenthesized reports whether the tag at i stands alone in parentheses, with
 // at most spaces beside it ('(Comedy)', '( anime )').
-func parenthesized(tags []Tag, i int) bool {
-	return peek(tags, i-1, TagTypeDelim) && strings.HasSuffix(strings.TrimRight(tags[i-1].Delim(), "\t\n\f\r "), "(") &&
-		peek(tags, i+1, TagTypeDelim) && strings.HasPrefix(strings.TrimLeft(tags[i+1].Delim(), "\t\n\f\r "), ")")
+func parenthesized(tags []nameTag, i int) bool {
+	return peek(tags, i-1, tagTypeDelim) && strings.HasSuffix(strings.TrimRight(tags[i-1].Delim(), "\t\n\f\r "), "(") &&
+		peek(tags, i+1, tagTypeDelim) && strings.HasPrefix(strings.TrimLeft(tags[i+1].Delim(), "\t\n\f\r "), ")")
 }
