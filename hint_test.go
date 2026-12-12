@@ -214,14 +214,14 @@ func TestParseHintType(t *testing.T) {
 			"Cedar Harbor - 7-Rooms [2025 - 12345678901]", Episode, Music,
 			func(r Release) bool {
 				return r.Artist == "Cedar Harbor" && r.Title == "7-Rooms" && r.Year == 2025 &&
-					r.Series == 0 && r.Episode == 0
+					reflect.DeepEqual(r.Numbering, Numbering{})
 			},
 		},
 		{
 			"Cedar Harbor - 7 Rooms (2025) [FLAC]", Episode, Music,
 			func(r Release) bool {
 				return r.Artist == "Cedar Harbor" && r.Title == "7 Rooms" && r.Year == 2025 &&
-					r.Series == 0 && r.Episode == 0
+					reflect.DeepEqual(r.Numbering, Numbering{})
 			},
 		},
 		// a special of a show, with no episode number, is read as a film
@@ -246,6 +246,32 @@ func TestParseHintType(t *testing.T) {
 		}
 		if s := fmt.Sprintf("%o", r); s != test.s {
 			t.Errorf("%q: expected %%o to be the name, got: %q", test.s, s)
+		}
+	}
+}
+
+func TestMusicHintNumbers(t *testing.T) {
+	// Two bare numbers can be title words even though Absolute needs
+	// exactly one episode. A range, a fraction or a season stays numbered.
+	for _, name := range []string{
+		"Cedar Harbor - 07 Rooms - 12 Gardens [FLAC]",
+		"Cedar Harbor - 00 Rooms [FLAC]",
+	} {
+		r := ParseStringHint(name, Hint{Type: Music})
+		if r.Artist != "Cedar Harbor" || !reflect.DeepEqual(r.Numbering, Numbering{}) {
+			t.Errorf("%q: got artist %q and numbering %+v", name, r.Artist, r.Numbering)
+		}
+	}
+	for _, name := range []string{
+		"Cedar Harbor - 07-11 [FLAC]",
+		"Cedar Harbor - 7.5 [FLAC]",
+		"Cedar Harbor S00E07 [FLAC]",
+		"Cedar Harbor S02 - 07 [FLAC]",
+	} {
+		want := ParseString(name).Numbering
+		got := ParseStringHint(name, Hint{Type: Music}).Numbering
+		if len(want.Episodes) == 0 || !reflect.DeepEqual(got, want) {
+			t.Errorf("%q: music hint gave %+v, want %+v", name, got, want)
 		}
 	}
 }
@@ -303,8 +329,8 @@ func TestNewParserWithLexers(t *testing.T) {
 	t.Parallel()
 	const name = "Show.S01E02.1080p.WEB.h264-GRP"
 	r := NewParser(WithLexers(NewTrimWhitespaceLexer())).ParseRelease([]byte(name))
-	if r.Series != 0 || r.Episode != 0 || r.Resolution != "" || r.Source != "" || len(r.Codec) != 0 {
-		t.Errorf("expected no season, episode, resolution, source or codec, got: %d %d %q %q %q", r.Series, r.Episode, r.Resolution, r.Source, r.Codec)
+	if r.Numbering.Shape() != ShapeNone || r.Resolution != "" || r.Source != "" || len(r.Codec) != 0 {
+		t.Errorf("expected no season, episode, resolution, source or codec, got: %+v %q %q %q", r.Numbering, r.Resolution, r.Source, r.Codec)
 	}
 	for _, tag := range r.Tags() {
 		if !tag.Is(TagTypeText, TagTypeDelim, TagTypeWhitespace) {
@@ -316,8 +342,8 @@ func TestNewParserWithLexers(t *testing.T) {
 	}
 	// a later option replaces an earlier one
 	r = NewParser(WithLexers(NewTrimWhitespaceLexer()), WithLexers(DefaultLexers()...)).ParseRelease([]byte(name))
-	if r.Series != 1 || r.Episode != 2 || r.Resolution != "1080p" {
-		t.Errorf("expected S01E02 in 1080p, got: %d %d %q", r.Series, r.Episode, r.Resolution)
+	if !slices.Equal(r.Numbering.Episodes, []Ep{ep(1, 2, 2)}) || r.Resolution != "1080p" {
+		t.Errorf("expected S01E02 in 1080p, got: %+v %q", r.Numbering, r.Resolution)
 	}
 }
 
