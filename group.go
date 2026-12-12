@@ -81,10 +81,26 @@ const (
 	GroupWord
 )
 
+// groupOriginNames are the names of the origins, in the order of the
+// constants.
+var groupOriginNames = []string{"", "suffix", "bracket", "source", "word"}
+
 // String returns the name of the origin in lower case ('suffix'), and the
 // empty string for GroupNone.
 func (o GroupOrigin) String() string {
-	return nameOf(o, "", "suffix", "bracket", "source", "word")
+	return nameOf(o, groupOriginNames...)
+}
+
+// MarshalText writes the name of o, the empty string for GroupNone,
+// or decimal text for a value without a name.
+func (o GroupOrigin) MarshalText() ([]byte, error) {
+	return enumText(o), nil
+}
+
+// UnmarshalText reads a case-insensitive name, the empty string for GroupNone,
+// or a decimal integer that fits in GroupOrigin.
+func (o *GroupOrigin) UnmarshalText(text []byte) error {
+	return readName(o, "group origin", text, GroupWord)
 }
 
 // public returns the origin as a Release gives it. tagged is whether the

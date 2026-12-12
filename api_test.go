@@ -1,9 +1,13 @@
 package rls
 
 import (
+	"encoding"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"math"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -156,6 +160,175 @@ func TestCompareResolution(t *testing.T) {
 	}
 	if got := Compare(a, b); got != 1 {
 		t.Errorf("expected 1440p after DCI2K, got: %d", got)
+	}
+}
+
+// TestEnumText checks that Type, Scheme, EpKind and GroupOrigin are written
+// as their names and read back from them: every constant, in any case, the
+// zero value as the empty text, and an error for a name that is none.
+func TestEnumText(t *testing.T) {
+	type text interface {
+		fmt.Stringer
+		encoding.TextMarshaler
+	}
+	check := func(kind string, v text, read func(string) (text, error)) {
+		t.Helper()
+		b, err := v.MarshalText()
+		if err != nil || string(b) != v.String() {
+			t.Errorf("%s %d: expected the text %q, got: %q, %v", kind, v, v.String(), b, err)
+		}
+		for _, s := range []string{string(b), strings.ToUpper(string(b))} {
+			if got, err := read(s); err != nil || got != v {
+				t.Errorf("%s %q: expected %d back, got: %d, %v", kind, s, v, got, err)
+			}
+		}
+	}
+	for typ := Unknown; typ <= Series; typ++ {
+		check("type", typ, func(s string) (text, error) {
+			v := Series
+			err := v.UnmarshalText([]byte(s))
+			return v, err
+		})
+	}
+	for s := SchemeNone; s <= SchemeDaily; s++ {
+		check("scheme", s, func(v string) (text, error) {
+			got := SchemeDaily
+			err := got.UnmarshalText([]byte(v))
+			return got, err
+		})
+	}
+	for k := EpRegular; k <= EpPV; k++ {
+		check("episode kind", k, func(v string) (text, error) {
+			got := EpPV
+			err := got.UnmarshalText([]byte(v))
+			return got, err
+		})
+	}
+	for o := GroupNone; o <= GroupWord; o++ {
+		check("group origin", o, func(v string) (text, error) {
+			got := GroupWord
+			err := got.UnmarshalText([]byte(v))
+			return got, err
+		})
+	}
+	// each constant has a name of its own, and the zero value alone has none
+	if Series.String() == "" || SchemeDaily.String() == "" || EpPV.String() == "" || GroupWord.String() == "" {
+		t.Error("expected a name for the last constant of each type")
+	}
+	// a name that is none fails and leaves the value as it was
+	typ, scheme, kind, origin := Movie, SchemeAbsolute, EpOVA, GroupSource
+	for name, err := range map[string]error{
+		"type":         typ.UnmarshalText([]byte("film")),
+		"scheme":       scheme.UnmarshalText([]byte("256")),
+		"episode kind": kind.UnmarshalText([]byte("regular")),
+		"group origin": origin.UnmarshalText([]byte("tag")),
+	} {
+		if err == nil || !strings.Contains(err.Error(), "rls: unknown "+name) {
+			t.Errorf("%s: expected an error for a name that is none, got: %v", name, err)
+		}
+	}
+	if typ != Movie || scheme != SchemeAbsolute || kind != EpOVA || origin != GroupSource {
+		t.Errorf("expected the values to stay, got: %d %d %d %d", typ, scheme, kind, origin)
+	}
+}
+
+// An unnamed value must not overwrite the zero value or another unnamed
+// key when the map is written as JSON.
+func TestUnnamedEnums(t *testing.T) {
+	checkEnumMap(t, Unknown, Movie, Type(99), Type(-1), Type(math.MinInt), Type(math.MaxInt))
+	checkEnumMap(t, SchemeNone, SchemeDaily, Scheme(99), Scheme(255))
+	checkEnumMap(t, EpRegular, EpPV, EpKind(99), EpKind(255))
+	checkEnumMap(t, GroupNone, GroupSuffix, GroupOrigin(99), GroupOrigin(255))
+
+	var typ Type
+	if err := json.Unmarshal([]byte(`"99"`), &typ); err != nil || typ != 99 {
+		t.Errorf("type from decimal text = %d, %v", typ, err)
+	}
+	for _, s := range []string{"9223372036854775808", "-9223372036854775809", " 1", "1.0", "0x10"} {
+		if err := typ.UnmarshalText([]byte(s)); err == nil || typ != 99 {
+			t.Errorf("type after %q = %d, %v", s, typ, err)
+		}
+	}
+	kind := EpOVA
+	for _, s := range []string{"-1", "256", "99999999999999999999"} {
+		if err := kind.UnmarshalText([]byte(s)); err == nil || kind != EpOVA {
+			t.Errorf("kind after %q = %d, %v", s, kind, err)
+		}
+	}
+	if err := kind.UnmarshalText([]byte("2")); err != nil || kind != EpOVA {
+		t.Errorf("kind from decimal text = %d, %v", kind, err)
+	}
+}
+
+func checkEnumMap[T comparable](t *testing.T, keys ...T) {
+	t.Helper()
+	want := make(map[T]int)
+	for i, k := range keys {
+		want[k] = i
+	}
+	b, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[T]int
+	if err := json.Unmarshal(b, &got); err != nil || !maps.Equal(got, want) {
+		t.Errorf("map of %T failed to round trip through %s: %v", keys[0], b, err)
+	}
+}
+
+// TestEnumJSON checks the enums of a release in JSON: they are the names, as
+// values and as the keys of a map, a release reads back as it was written,
+// and a number, which they were written as before, is an error.
+func TestEnumJSON(t *testing.T) {
+	r := ParseString("[Group] Show S2 - OVA 02 + 04 [1080p]")
+	r2 := ParseString("Show.S01E02.1080p.WEB.x264-GRP")
+	b, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{`"Type":"episode"`, `"GroupOrigin":"bracket"`, `"Scheme":"seasoned"`, `"Kind":"ova"`, `"Kind":""`} {
+		if !strings.Contains(string(b), s) {
+			t.Errorf("expected %s in the JSON of the release, got: %s", s, b)
+		}
+	}
+	for _, r := range []Release{r, r2, {}} {
+		b, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var back Release
+		if err := json.Unmarshal(b, &back); err != nil {
+			t.Fatalf("%s: %v", b, err)
+		}
+		if b2, _ := json.Marshal(back); string(b2) != string(b) {
+			t.Errorf("expected the release back from its JSON\n%s\ngot:\n%s", b, b2)
+		}
+		if back.Type != r.Type || back.GroupOrigin != r.GroupOrigin || back.Numbering.Scheme != r.Numbering.Scheme {
+			t.Errorf("expected %q %q %q back, got: %q %q %q", r.Type, r.GroupOrigin, r.Numbering.Scheme, back.Type, back.GroupOrigin, back.Numbering.Scheme)
+		}
+	}
+	if b, err := json.Marshal(map[Type]int{Movie: 1, Unknown: 0}); err != nil || string(b) != `{"":0,"movie":1}` {
+		t.Errorf("expected the names as keys, got: %s, %v", b, err)
+	}
+	var m map[Type]int
+	if err := json.Unmarshal([]byte(`{"series":2}`), &m); err != nil || m[Series] != 2 {
+		t.Errorf("expected the key read as Series, got: %v, %v", m, err)
+	}
+	var v struct {
+		Type   Type
+		Scheme Scheme
+		Kind   EpKind
+		Origin GroupOrigin
+	}
+	for _, s := range []string{`{"Type":9}`, `{"Scheme":1}`, `{"Kind":2}`, `{"Origin":1}`} {
+		if err := json.Unmarshal([]byte(s), &v); err == nil {
+			t.Errorf("%s: expected an error for a number, got: %+v", s, v)
+		}
+	}
+	// null leaves the value as it is, as encoding/json does for its own types
+	v.Type = Movie
+	if err := json.Unmarshal([]byte(`{"Type":null}`), &v); err != nil || v.Type != Movie {
+		t.Errorf("expected null to leave the type, got: %q, %v", v.Type, err)
 	}
 }
 

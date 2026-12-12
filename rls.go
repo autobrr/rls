@@ -1251,6 +1251,18 @@ func (typ Type) String() string {
 	return ""
 }
 
+// MarshalText writes the name of typ, the empty string for Unknown,
+// or decimal text for a value without a name.
+func (typ Type) MarshalText() ([]byte, error) {
+	return enumText(typ), nil
+}
+
+// UnmarshalText reads a case-insensitive name, the empty string for Unknown,
+// or a decimal integer that fits in Type.
+func (typ *Type) UnmarshalText(text []byte) error {
+	return readName(typ, "type", text, Series)
+}
+
 // Is returns true when the type is in types.
 func (typ Type) Is(types ...Type) bool {
 	return slices.Contains(types, typ)
