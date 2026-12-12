@@ -251,10 +251,7 @@ func TestSubtitleNotUnused(t *testing.T) {
 	}
 	for _, test := range tests {
 		r := ParseString(test.name)
-		var unused []string
-		for _, tag := range r.Unused() {
-			unused = append(unused, tag.Text())
-		}
+		unused := r.Unused()
 		if r.Subtitle != test.subtitle || !slices.Equal(unused, test.unused) {
 			t.Errorf("%q: expected subtitle %q and unused %q, got: %q and %q", test.name, test.subtitle, test.unused, r.Subtitle, unused)
 		}
@@ -1239,7 +1236,7 @@ func buildRls(r Release) rls {
 		Pass:      r.Pass,
 		Ext:       r.Ext,
 		Req:       req,
-		Unused:    joinTags(r.Unused(), "%s", " "),
+		Unused:    strings.Join(r.Unused(), " "),
 	}
 }
 

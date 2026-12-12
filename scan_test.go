@@ -82,13 +82,13 @@ loop:
 				continue
 			}
 			if u := v.Release.Unused(); len(u) != 0 {
-				for _, tag := range u {
-					if s := tag.Text(); !num.MatchString(s) {
+				for _, s := range u {
+					if !num.MatchString(s) {
 						unused.count[s]++
 						unused.items[s] = append(unused.items[s], v.Line)
 					}
 				}
-				t.Logf("%d: %d: UNUSED: %q - %q - %s", i, v.ID, string(v.Line), v.Release.Type, joinTags(u, "%s", " "))
+				t.Logf("%d: %d: UNUSED: %q - %q - %s", i, v.ID, string(v.Line), v.Release.Type, strings.Join(u, " "))
 			}
 		}
 	}

@@ -190,7 +190,8 @@ func ParseStringHint(src string, h Hint) Release {
 	return ParseHint([]byte(src), h)
 }
 
-// Format satisfies the fmt.Formatter interface.
+// Format formats the parsed name. A release built by hand or decoded into
+// a new value has an empty name, which %q prints as two quotes.
 //
 // Format Options:
 //
@@ -221,7 +222,8 @@ func (r Release) Format(f fmt.State, verb rune) {
 	}
 }
 
-// String satisfies the fmt.Stringer interface.
+// String returns the original name, or the empty string for a release
+// built by hand or decoded into a new value.
 func (r Release) String() string {
 	var v []string
 	for _, tag := range r.tags {
@@ -386,11 +388,21 @@ func (tag Tag) continuation() bool {
 	return len(s) >= 2 && (s[0] == 'E' || s[0] == 'e') && '0' <= s[1] && s[1] <= '9'
 }
 
-// Unused returns text tags not used in titles.
-func (r Release) Unused() []Tag {
-	var unused []Tag
-	for _, i := range r.unused {
-		unused = append(unused, r.tags[i])
+// Unused returns the words left over after parsing, in the order they appear
+// in the name. For example, 'Movie.2020.1080p.Foo.BluRay.x264-Moe-GRP'
+// gives 'Foo' and 'Moe'. Each word lies between two delimiters, so
+// 'H 264-VARYG (Alt Title, Multi-Subs)' gives 'Alt' and 'Title'.
+//
+// Unused returns nil if there are no such words or the release has no
+// original name. A release built by hand or decoded into a new value can
+// have a GroupLead even though Unused returns nil.
+func (r Release) Unused() []string {
+	if len(r.unused) == 0 {
+		return nil
+	}
+	unused := make([]string, len(r.unused))
+	for i, k := range r.unused {
+		unused[i] = r.tags[k].Text()
 	}
 	return unused
 }

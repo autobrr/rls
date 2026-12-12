@@ -1,7 +1,6 @@
 package rls
 
 import (
-	"fmt"
 	"go/ast"
 	"go/token"
 	"slices"
@@ -120,10 +119,9 @@ func TestGroupLead(t *testing.T) {
 		}
 		// the words of the lead are words left over
 		if test.lead != "" {
-			unused := fmt.Sprintf("%s", r.Unused())
-			for _, word := range strings.Split(test.lead, "-") {
-				if !strings.Contains(unused, word) {
-					t.Errorf("%q expected the lead %q among the unused words, got: %s", test.s, test.lead, unused)
+			for word := range strings.SplitSeq(test.lead, "-") {
+				if !slices.Contains(r.Unused(), word) {
+					t.Errorf("%q expected the lead %q among the unused words, got: %q", test.s, test.lead, r.Unused())
 				}
 			}
 		}

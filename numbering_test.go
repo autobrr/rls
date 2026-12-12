@@ -610,9 +610,9 @@ func TestSeasonRange(t *testing.T) {
 		if r.Subtitle != "" {
 			t.Errorf("%q: expected no subtitle, got: %q", test.name, r.Subtitle)
 		}
-		for _, tag := range r.Unused() {
-			if strings.Trim(tag.Text(), "0123456789") == "" {
-				t.Errorf("%q: expected no number left over, got: %q", test.name, tag.Text())
+		for _, s := range r.Unused() {
+			if strings.Trim(s, "0123456789") == "" {
+				t.Errorf("%q: expected no number left over, got: %q", test.name, s)
 			}
 		}
 		if s := fmt.Sprintf("%o", r); s != test.name {
@@ -724,8 +724,8 @@ func TestSeasonList(t *testing.T) {
 		if n.Episodes != nil || n.Alt != nil || n.Shape() != ShapeSeasons {
 			t.Errorf("%q: expected seasons and no episode, got: %v %v, %s", test.name, n.Episodes, n.Alt, n.Shape())
 		}
-		for _, tag := range r.Unused() {
-			if s := tag.Text(); s == "&" || strings.Trim(s, "0123456789") == "" {
+		for _, s := range r.Unused() {
+			if s == "&" || strings.Trim(s, "0123456789") == "" {
 				t.Errorf("%q: expected no number left over, got: %q", test.name, s)
 			}
 		}

@@ -1,7 +1,9 @@
 package rls
 
 import (
+	"encoding/json"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 )
@@ -154,6 +156,57 @@ func TestCompareResolution(t *testing.T) {
 	}
 	if got := Compare(a, b); got != 1 {
 		t.Errorf("expected 1440p after DCI2K, got: %d", got)
+	}
+}
+
+// TestUnused checks the words a release gives as left over: in the order of
+// the name, without the words of the titles, the group and the checksum, and
+// nil when there are none.
+func TestUnused(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		exp  []string
+	}{
+		{"Movie.2020.1080p.Foo.BluRay.x264-Moe-GRP", []string{"Foo", "Moe"}},
+		{"Show S01E02 1080p WEB-DL AAC2.0 H 264-VARYG (Alt Title, Multi-Subs)", []string{"Alt", "Title"}},
+		{"[Group] Show - 01 [1080p x265-Moe-Fansub]", []string{"Moe", "Fansub"}},
+		{"Show.S01E02.The.Title.1080p.WEB.h264-GRP", nil},
+		{"[SubsPlease] Show - 04 (1080p) [ABCD1234].mkv", nil},
+		{"Show - 05 (BD 1080p - Kyoshi Mura)", nil},
+		{"", nil},
+	} {
+		if got := ParseString(test.name).Unused(); !slices.Equal(got, test.exp) || (got == nil) != (test.exp == nil) {
+			t.Errorf("%q: expected unused %q, got: %q", test.name, test.exp, got)
+		}
+	}
+	if got := (Release{}).Unused(); got != nil {
+		t.Errorf("expected no unused words of the zero release, got: %q", got)
+	}
+	// a Release that was not parsed has no words, whatever its fields say:
+	// one built by hand, and one that went through JSON, which keeps the
+	// fields and not the name
+	parsed := ParseString("Movie.2020.1080p.Foo.BluRay.x264-Moe-GRP")
+	b, err := json.Marshal(parsed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded Release
+	if err := json.Unmarshal(b, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.GroupLead != "Moe" || decoded.Group != "GRP" {
+		t.Fatalf("expected the fields back from JSON, got lead %q, group %q", decoded.GroupLead, decoded.Group)
+	}
+	for label, r := range map[string]Release{"decoded": decoded, "by hand": {Title: "Movie", Group: "GRP", GroupLead: "Moe"}} {
+		if got := r.Unused(); got != nil || r.String() != "" || fmt.Sprintf("%o", r) != "" {
+			t.Errorf("%s: expected no unused words and no name, got: %q, %q", label, got, r.String())
+		}
+	}
+	// the words are the caller's: changing them leaves the release as it was
+	r := ParseString("Movie.2020.1080p.Foo.BluRay.x264-Moe-GRP")
+	r.Unused()[0] = "Bar"
+	if got := r.Unused(); got[0] != "Foo" {
+		t.Errorf("expected the release to keep its words, got: %q", got)
 	}
 }
 
