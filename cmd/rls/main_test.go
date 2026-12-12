@@ -285,6 +285,31 @@ func TestRunDynamicRange(t *testing.T) {
 	}
 }
 
+// TestRunGroup checks the keys that say where the group was read and what
+// stands in front of it.
+func TestRunGroup(t *testing.T) {
+	tests := []struct {
+		name string
+		exp  string
+	}{
+		{"Show.S01E02.1080p.WEB.h264-GRP", `"group":"GRP","group_origin":"suffix","group_lead":""`},
+		{"Show.S01E02.1080p.WEB.x265-Moe-Fansub", `"group":"Fansub","group_origin":"suffix","group_lead":"Moe"`},
+		{"[SubsPlease] Show - 04 (1080p)", `"group":"SubsPlease","group_origin":"bracket","group_lead":""`},
+		{"Show.S25.720p.WEB-DL.x264-TBS", `"group":"TBS","group_origin":"source","group_lead":""`},
+		{"Show - 05 (1080p x265 AAC Group)", `"group":"Group","group_origin":"word","group_lead":""`},
+		{"Some.Movie.2019.1080p.WEB.h264", `"group":"","group_origin":"","group_lead":""`},
+	}
+	for _, tt := range tests {
+		var buf bytes.Buffer
+		if err := run(&buf, nil, []string{tt.name}); err != nil {
+			t.Fatalf("expected no error, got: %v", err)
+		}
+		if !strings.Contains(buf.String(), tt.exp) {
+			t.Errorf("%q: expected output to contain %s, got: %s", tt.name, tt.exp, buf.String())
+		}
+	}
+}
+
 // TestRunFlags checks the flags and the repack, and the two keys read from
 // them.
 func TestRunFlags(t *testing.T) {

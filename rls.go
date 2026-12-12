@@ -91,12 +91,35 @@ type Release struct {
 	Genre     string
 	ID        string
 	Group     string
+	// GroupLead holds unused words joined by hyphens immediately before
+	// a GroupSuffix or GroupSource. In 'x265-Big-Moe-Fansub' the lead is
+	// 'Big-Moe' and the group is 'Fansub'. A title word, a recognized
+	// format or another delimiter ends the lead ('x264-Hi10P-Moe-Fansub'
+	// gives 'Moe'). The words can be unrelated to the group, as with
+	// 'Keyfilemaker' in 'Incl.Keyfilemaker-CORE'.
+	//
+	// Other origins have no lead, even when a hyphen precedes the group.
+	// For example, '45.Minuter.Om.35-Aringen.Swedish.XviD-ELPH-TV' gives
+	// GroupWord and the group 'TV'.
+	//
+	// A parsed release also lists these words in Unused. Callers that
+	// change Group must update GroupLead and GroupOrigin themselves.
+	GroupLead string
 	Meta      []string
 	Site      string
 	Sum       string
 	Pass      string
 	Req       bool
-	Ext       string
+
+	// GroupOrigin stands behind Req and not beside Group because it fits in
+	// the room there, where it adds nothing to the size of a Release.
+
+	// GroupOrigin is where Group was read, and GroupNone for a release with
+	// no group. The parser sets it with Group. It does not follow Group: a
+	// caller that changes Group after the parse, or builds a Release by hand,
+	// sets it itself.
+	GroupOrigin GroupOrigin
+	Ext         string
 
 	// sports is whether the caller said the name is a sports broadcast, which
 	// Event reads.
