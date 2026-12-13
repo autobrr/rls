@@ -294,3 +294,23 @@ func TestParsedTagsRetyped(t *testing.T) {
 		}
 	}
 }
+
+// TestLeadingFlagsTags checks that the flags in brackets that open a name
+// leave the tags of the rest as the rest alone gives them, those that a step
+// rewrites in a copy included ('S01E06.5.WEB', '-NTb-part1'), and the unused
+// words pointing into them.
+func TestLeadingFlagsTags(t *testing.T) {
+	for _, s := range []string{
+		"Show.S01E06.5.WEB.H264.Odd.Words-GRP",
+		"Friends.S04E23.720p.BluRay.DD5.1.x264-NTb-part1.mkv",
+		"Friends.S04E23.720p.BluRay.DD5.1.x264-NTb.Part.1.mkv",
+	} {
+		r, flagged := ParseString(s), ParseString("[REPACK] "+s)
+		if exp, got := "<Delim:[><Other:REPACK><Delim:]><Delim: >"+fmt.Sprintf("%e", r), fmt.Sprintf("%e", flagged); got != exp {
+			t.Errorf("%q: expected tags:\n  %s\ngot:\n  %s", "[REPACK] "+s, exp, got)
+		}
+		if exp, got := fmt.Sprint(r.Unused()), fmt.Sprint(flagged.Unused()); got != exp {
+			t.Errorf("%q: expected unused %s, got %s", "[REPACK] "+s, exp, got)
+		}
+	}
+}
