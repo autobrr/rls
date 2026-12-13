@@ -943,6 +943,7 @@ func afterBracket(tag Tag) bool {
 func (b *TagBuilder) init(r *Release) {
 	b.fixWindows(r)
 	b.fixHalfEpisode(r)
+	b.fixSplitPart(r)
 	b.fixTitleRange(r)
 	b.fixAudioRange(r)
 	b.fixFirstDate(r)
@@ -1067,6 +1068,81 @@ func (b *TagBuilder) fixHalfEpisode(r *Release) {
 		v[0] += "." + half.v[0]
 		r.tags = slices.Delete(slices.Clone(r.tags), i+1, i+3)
 		r.tags[i].v, r.end = v, r.end-2
+	}
+}
+
+// splitPart matches the part of a video split into files, as Kodi, Plex and
+// Jellyfin name it after the group ('Part.1', 'part1', 'pt-2', 'cd1',
+// 'disc1').
+var splitPart = regexp.MustCompile(`(?i)^(?:(cd)|part|pt|dis[ck])[\-\._ ]?(\d{1,2})$`)
+
+// fixSplitPart reads the part of a video split into files as its disc when it
+// follows the group, as the disc lexer reads the 'cd1' of
+// 'Show.S04E23.720p.BluRay.x264-GRP.cd1.mkv', so that the word after the
+// hyphen is the group again: 'x264-GRP.Part.1.mkv', 'x264-GRP-part1.mkv' and
+// 'x264-GRP.pt1' are part 1 of a release by GRP. The disc lexer leaves these
+// spellings to the title, where a part is a word ('Movie.Part.1.2010',
+// 'Harry.Potter.and.the.Deathly.Hallows.Part.2.2011'), and the group lexer
+// takes 'part1' after a second hyphen as the group.
+//
+// A tag in front of the hyphen is what makes the word after it a group, so a
+// title written with a hyphen keeps its part ('The.Amazing.Spider-Man.Part.1').
+// So does an archive volume ('x264-GRP.part01.rar'), which is not a part of the
+// video. The words of the part become one disc tag, in a copy of the tags, and
+// the last unused word is then the group, as it is in front of 'cd1'.
+func (b *TagBuilder) fixSplitPart(r *Release) {
+	i := len(r.tags) - 1
+	for ; i > 0 && r.tags[i].Is(TagTypeWhitespace, TagTypeExt); i-- {
+		if r.tags[i].Is(TagTypeExt) && r.tags[i].InfoType() != Movie {
+			return
+		}
+	}
+	// the part ends in its number. A number on its own is the end of a part
+	// written in two words ('Part.1', 'part-1')
+	if i < 4 || !r.tags[i].Is(TagTypeText, TagTypeGroup) {
+		return
+	}
+	s, k := r.tags[i].val(0), i
+	if s == "" || s[len(s)-1] < '0' || s[len(s)-1] > '9' {
+		return
+	}
+	if s[0] >= '0' && s[0] <= '9' {
+		if k = i - 2; k < 4 || !r.tags[k].Is(TagTypeText) || !r.tags[k+1].Is(TagTypeDelim) {
+			return
+		}
+		s = r.tags[k].val(0) + r.tags[k+1].val(0) + s
+	}
+	m := splitPart.FindStringSubmatch(s)
+	if m == nil {
+		return
+	}
+	// the group, the hyphen and the tag in front of it
+	if d := r.tags[k-1]; !d.Is(TagTypeDelim) || len(d.Delim()) != 1 || !strings.Contains("-._ ", d.Delim()) ||
+		!r.tags[k-2].Is(TagTypeText) || !r.tags[k-3].Is(TagTypeDelim) || r.tags[k-3].Delim() != "-" || !r.tags[k-4].Is(
+		TagTypeSource,
+		TagTypeResolution,
+		TagTypeFrameRate,
+		TagTypeCollection,
+		TagTypeCodec,
+		TagTypeHDR,
+		TagTypeBitDepth,
+		TagTypeAudio,
+		TagTypeChannels,
+		TagTypeOther,
+		TagTypeCut,
+		TagTypeEdition,
+		TagTypeLanguage,
+		TagTypeContainer,
+	) {
+		return
+	}
+	typ := "D"
+	if m[1] != "" {
+		typ = "CD"
+	}
+	r.tags = slices.Replace(slices.Clone(r.tags), k, i+1, NewTag(TagTypeDisc, nil, []byte(s), []byte(typ), []byte(m[2])))
+	if r.end > k {
+		r.end = max(k+1, r.end-(i-k))
 	}
 }
 
