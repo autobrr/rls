@@ -1522,6 +1522,26 @@
   year: 2024
   codec: "H.264"
   group: "GRP"
+"Movie.2010.1080p.BluRay.x264-Kyoshiro Muramasa.Part.1.mkv":
+  type: "movie"
+  title: "Movie"
+  source: "BluRay"
+  resolution: "1080p"
+  year: 2010
+  disc: "D01"
+  codec: "x264"
+  group: "Kyoshiro Muramasa"
+  ext: "mkv"
+"Movie.2010.1080p.BluRay.x264-Kyoshiro_Muramasa.Part.1.mkv":
+  type: "movie"
+  title: "Movie"
+  source: "BluRay"
+  resolution: "1080p"
+  year: 2010
+  disc: "D01"
+  codec: "x264"
+  group: "Kyoshiro_Muramasa"
+  ext: "mkv"
 "Movie.2010.1080p.BluRay.x264-Part1":
   type: "movie"
   title: "Movie"
@@ -4160,6 +4180,20 @@
   audio: "DD"
   channels: "5.1"
   group: "NTb"
+"[REPACK] Friends.S04E23.720p.BluRay.DD5.1.x264-NTb-part1.mkv":
+  type: "episode"
+  title: "Friends"
+  source: "BluRay"
+  resolution: "720p"
+  series: 4
+  episode: 23
+  disc: "D01"
+  codec: "x264"
+  audio: "DD"
+  channels: "5.1"
+  other: "REPACK"
+  group: "NTb"
+  ext: "mkv"
 "Game of Thrones - 4x03 - Breaker of Chains":
   type: "episode"
   title: "Game of Thrones"
@@ -5806,6 +5840,16 @@
   episode: 5
   codec: "H.264"
   group: "GRP"
+"[REPACK] Show.S01E06.5.WEB.H264.Odd.Words-GRP":
+  type: "episode"
+  title: "Show"
+  source: "WEB"
+  series: 1
+  episode: 6
+  codec: "H.264"
+  other: "REPACK"
+  group: "GRP"
+  unused: "Odd Words"
 "[Group] Show - S01E06v2 [1080p]":
   type: "episode"
   title: "Show"

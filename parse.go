@@ -602,7 +602,15 @@ func (b *TagBuilder) build(tags []Tag, end int, h Hint) Release {
 		for _, s := range r.Other {
 			other = appendOnce(other, s)
 		}
-		r.tags, r.end, r.Other = tags, end, other
+		// a step that rewrites the tags does so in a copy (fixHalfEpisode,
+		// fixSplitPart), so the flags go back in front of the tags the rest
+		// was read from, which the dates and the unused words point into
+		if len(r.tags) == len(tags)-k && (len(r.tags) == 0 || &r.tags[0] == &tags[k]) {
+			r.tags = tags
+		} else {
+			r.tags = slices.Concat(tags[:k], r.tags)
+		}
+		r.end, r.Other = r.end+k, other
 		for i := range r.dates {
 			r.dates[i] += k
 		}
@@ -1116,9 +1124,20 @@ func (b *TagBuilder) fixSplitPart(r *Release) {
 	if m == nil {
 		return
 	}
-	// the group, the hyphen and the tag in front of it
+	// the group, the hyphen and the tag in front of it. The group may be two
+	// words that an underscore or a space joins, as widenGroup reads it
+	// ('x264-Kyoshiro_Muramasa.Part.1.mkv')
+	g := k - 2
+	if g >= 4 && r.tags[g-1].Is(TagTypeDelim) && (r.tags[g-1].Delim() == "_" || r.tags[g-1].Delim() == " ") &&
+		r.tags[g-2].Is(TagTypeText) && r.tags[g-3].Is(TagTypeDelim) && r.tags[g-3].Delim() == "-" {
+		g -= 2
+	}
+	// a tag that opens the name is the title's ('x264-GRP.Part.1')
+	if g < 4 {
+		return
+	}
 	if d := r.tags[k-1]; !d.Is(TagTypeDelim) || len(d.Delim()) != 1 || !strings.Contains("-._ ", d.Delim()) ||
-		!r.tags[k-2].Is(TagTypeText) || !r.tags[k-3].Is(TagTypeDelim) || r.tags[k-3].Delim() != "-" || !r.tags[k-4].Is(
+		!r.tags[k-2].Is(TagTypeText) || !r.tags[g].Is(TagTypeText) || !r.tags[g-1].Is(TagTypeDelim) || r.tags[g-1].Delim() != "-" || !r.tags[g-2].Is(
 		TagTypeSource,
 		TagTypeResolution,
 		TagTypeFrameRate,
